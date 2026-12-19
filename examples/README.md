@@ -20,5 +20,6 @@ builds and runs the examples through `tests/e2e.sh`.
 | `modules.chi` | Signatures, implementations, skeletons, definitions, module parameters, generic modules |
 | `hashmap.chi` | Generic fixed-capacity hash map with `Hasher` and `Equals` module parameters, implementation, skeleton and definition |
 | `enums.chi` | Enum declarations with implicit/explicit values, `Enum.Member`, casts, comparisons and struct fields |
+| `quicksort.chi` | In-place Quicksort on a `^i32` buffer, pointer subscripting, recursion, `while`, `malloc`/`free` |
 | `generic-values.chi` | Monomorphized by-value generic cells instantiated with `i32` and a global struct |
 | `interop.chi` | Calling C library functions (`puts`, `strlen`) through prototypes |

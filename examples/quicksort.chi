@@ -1,0 +1,110 @@
+// Quicksort in Chi.
+//
+// Chi has no built-in array type, so the data lives in a C-allocated block
+// addressed through a `^i32` pointer. Pointer subscripting (`values[i]`) is
+// used for indexed reads and writes.
+
+puts :: fun (text: ^u8) i32;
+putchar :: fun (c: i32) i32;
+malloc :: fun (size: u64) ^u8;
+free :: fun (ptr: ^u8);
+
+// Swap two i32 values through their addresses.
+swap :: fun (a: ^i32, b: ^i32) {
+	tmp :: ^a;
+	^a = ^b;
+	^b = tmp;
+}
+
+// Lomuto partition around the last element.
+partition :: fun (values: ^i32, low: i32, high: i32) i32 {
+	pivot :: values[high];
+	i := low;
+	j := low;
+	while j < high {
+		if values[j] <= pivot {
+			if i != j {
+				swap(@values[i], @values[j]);
+			}
+			i += 1;
+		}
+		j += 1;
+	}
+	if i != high {
+		swap(@values[i], @values[high]);
+	}
+	return i;
+}
+
+// Sort values[low..high] in place.
+quicksort :: fun (values: ^i32, low: i32, high: i32) {
+	if low < high {
+		p :: partition(values, low, high);
+		quicksort(values, low, p - 1);
+		quicksort(values, p + 1, high);
+	}
+}
+
+print_i32 :: fun (value: i32) {
+	v := value;
+	if v < 0 {
+		putchar(45); // '-'
+		v = -v;
+	}
+	if v >= 10 {
+		print_i32(v / 10);
+	}
+	putchar(48 + v % 10);
+}
+
+print_values :: fun (values: ^i32, n: i32) {
+	i := 0;
+	while i < n {
+		if i > 0 {
+			putchar(32); // ' '
+		}
+		print_i32(values[i]);
+		i += 1;
+	}
+	putchar(10); // '\n'
+}
+
+fill :: fun (values: ^i32) {
+	values[0] = 42;
+	values[1] = 7;
+	values[2] = 19;
+	values[3] = 3;
+	values[4] = 42;
+	values[5] = 0;
+	values[6] = -5;
+	values[7] = 11;
+	values[8] = 8;
+	values[9] = 100;
+}
+
+main :: fun () i32 {
+	n :: 10;
+	values :: (malloc((n as u64) * sizeof(i32))) as ^i32;
+	fill(values);
+
+	puts("before:");
+	print_values(values, n);
+
+	quicksort(values, 0, n - 1);
+
+	puts("after:");
+	print_values(values, n);
+
+	i := 1;
+	while i < n {
+		if values[i - 1] > values[i] {
+			puts("quicksort failed");
+			free(values as ^u8);
+			return 1;
+		}
+		i += 1;
+	}
+	puts("quicksort ok");
+	free(values as ^u8);
+	return 0;
+}
