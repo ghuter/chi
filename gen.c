@@ -1,9 +1,16 @@
+#define _XOPEN_SOURCE 700
+
 #include <assert.h>
 #include <ctype.h>
 #include <inttypes.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <unistd.h>
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 
 #include "lib/fatarena.h"
 #include "lib/token.h"
@@ -351,6 +358,27 @@ typedef struct {
 
 static Symbols *g_mods = NULL;
 static Symbols *g_typesym = NULL;
+static char g_c0h_path[PATH_MAX] = "lib/c0.h";
+
+void
+gen_set_exe_path(const char *argv0)
+{
+	char buf[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	if (n > 0) {
+		buf[n] = '\0';
+	} else if (argv0 != NULL) {
+		snprintf(buf, sizeof(buf), "%s", argv0);
+	} else {
+		return;
+	}
+	char *slash = strrchr(buf, '/');
+	if (slash == NULL) {
+		return;
+	}
+	*slash = '\0';
+	snprintf(g_c0h_path, sizeof(g_c0h_path), "%.4080s/lib/c0.h", buf);
+}
 
 static void genexpr(intptr expr, GenCtx *ctx, Bool constinit);
 static void genstmt(intptr stmt, GenCtx *ctx, Bool constinit);
@@ -1126,12 +1154,14 @@ genstmt(intptr stmt, GenCtx *ctx, Bool constinit)
 		SEnum *en = (SEnum*) ptr;
 		const char *name = identstr(en->ident);
 		CODEADD("typedef i32 %s;\n", name);
-		CODEADD("enum {\n");
-		SEnumMember *members = (SEnumMember*) ftptr(&ftast, en->members);
-		for (int i = 0; i < en->nmember; i++) {
-			CODEADD("\t%s__%s = %" PRId64 ",\n", name, identstr(members[i].ident), members[i].value);
+		if (en->nmember > 0) {
+			CODEADD("enum {\n");
+			SEnumMember *members = (SEnumMember*) ftptr(&ftast, en->members);
+			for (int i = 0; i < en->nmember; i++) {
+				CODEADD("\t%s__%s = %" PRId64 ",\n", name, identstr(members[i].ident), members[i].value);
+			}
+			CODEADD("};\n");
 		}
-		CODEADD("};\n");
 		break;
 	}
 	case SDECL: {
@@ -2392,16 +2422,16 @@ gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols f
 
 	FILE *fp = 0;
 	size_t fsz = 0;
-	fp = fopen("lib/c0.h", "r");
+	fp = fopen(g_c0h_path, "r");
 	if (!fp) {
-		ERR("Cannot open file: lib/c0.h");
+		ERR("Cannot open file: %s", g_c0h_path);
 		return 0;
 	}
 	fseek(fp, 0, SEEK_END);
 	fsz = ftell(fp);
 	rewind(fp);
 	if (fread(hd, 1, fsz, fp) != fsz) {
-		ERR("Cannot read file: lib/c0.h");
+		ERR("Cannot read file: %s", g_c0h_path);
 		fclose(fp);
 		return 0;
 	}

@@ -797,6 +797,7 @@ parse_include_env(void)
 int
 main(int argc, char *argv[])
 {
+	gen_set_exe_path(argv[0]);
 	const char *input = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-I") == 0) {

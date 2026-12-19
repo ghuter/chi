@@ -1069,6 +1069,9 @@ analyzeenum(SEnum *en)
 	return 1;
 }
 
+static Bool byval_cycle_global(intptr ident, intptr *path, int depth);
+static Bool byval_cycle_sig(SModSign *sign, intptr ident, intptr *path, int depth);
+
 static Bool
 analyzestructtype(SStruct *stmt)
 {
@@ -1085,6 +1088,89 @@ analyzestructtype(SStruct *stmt)
 		intptr type = members[i].type;
 		if (!istypedefined(type)) {
 			ERR("Type <%s> used in <%s> but never declared", (char*) ftptr(&ftident, type), (char*) ftptr(&ftident, stmt->ident));
+			return 0;
+		}
+	}
+	intptr path[64];
+	path[0] = stmt->ident;
+	if (!byval_cycle_global(stmt->ident, path, 1)) {
+		return 0;
+	}
+	return 1;
+}
+
+static Bool
+byval_cycle_global(intptr ident, intptr *path, int depth)
+{
+	Symbol *sym = searchtopdcl_vis(&typesym, ident);
+	if (sym == NULL) {
+		return 1;
+	}
+	UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, sym->stmt);
+	if (*u != SSTRUCT) {
+		return 1;
+	}
+	SStruct *st = (SStruct*) u;
+	SMember *members = (SMember*) ftptr(&ftast, st->members);
+	for (int i = 0; i < st->nmember; i++) {
+		if (members[i].ptrlvl != 0) {
+			continue;
+		}
+		intptr dep = members[i].type;
+		Symbol *ds = searchtopdcl_vis(&typesym, dep);
+		if (ds == NULL) {
+			continue;
+		}
+		UnknownStmt *du = (UnknownStmt*) ftptr(&ftast, ds->stmt);
+		if (*du != SSTRUCT) {
+			continue;
+		}
+		for (int j = 0; j < depth; j++) {
+			if (path[j] == dep) {
+				ERR("Recursive by-value struct <%s> is not allowed.", identstr(ident));
+				return 0;
+			}
+		}
+		if (depth >= 64) {
+			ERR("Recursive by-value struct <%s> is too deep or cyclic.", identstr(ident));
+			return 0;
+		}
+		path[depth] = dep;
+		if (!byval_cycle_global(dep, path, depth + 1)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static Bool
+byval_cycle_sig(SModSign *sign, intptr ident, intptr *path, int depth)
+{
+	SStruct *st = searchgenstruct(sign, ident);
+	if (st == NULL) {
+		return 1;
+	}
+	SMember *members = (SMember*) ftptr(&ftast, st->members);
+	for (int i = 0; i < st->nmember; i++) {
+		if (members[i].ptrlvl != 0) {
+			continue;
+		}
+		intptr dep = members[i].type;
+		if (searchgenstruct(sign, dep) == NULL) {
+			continue;
+		}
+		for (int j = 0; j < depth; j++) {
+			if (path[j] == dep) {
+				ERR("Recursive by-value struct <%s> is not allowed.", identstr(ident));
+				return 0;
+			}
+		}
+		if (depth >= 64) {
+			ERR("Recursive by-value struct <%s> is too deep or cyclic.", identstr(ident));
+			return 0;
+		}
+		path[depth] = dep;
+		if (!byval_cycle_sig(sign, dep, path, depth + 1)) {
 			return 0;
 		}
 	}
@@ -1443,6 +1529,16 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 					Bool istype = (islangtype(t) || istypedefined(t));
 					if (!istype && ctx != NULL && ctx->sign != NULL) {
 						istype = (searchgenstruct(ctx->sign, t) != NULL);
+						if (!istype && ctx->sign->generics != PTRNIL) {
+							SGenerics *sg = (SGenerics*) ftptr(&ftast, ctx->sign->generics);
+							intptr *gn = (intptr*) ftptr(&ftast, sg->generics);
+							for (int gi = 0; gi < sg->ngen; gi++) {
+								if (gn[gi] == t) {
+									istype = 1;
+									break;
+								}
+							}
+						}
 					}
 					if (!istype && searchtopdcl(&genstructsym, t) != NULL) {
 						istype = 1;
@@ -3144,6 +3240,18 @@ analyzemodsign(SModSign *sign)
 
 		if (!sign_analyze_stmt(sign, g, stmt[i])) {
 			ERR("The stmts of the module signature <%s> isn't correct.", identstr(sign->ident));
+			return 0;
+		}
+	}
+	for (int i = 0; i < sign->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmt[i]);
+		if (*u != SSTRUCT) {
+			continue;
+		}
+		SStruct *st = (SStruct*) u;
+		intptr path[64];
+		path[0] = st->ident;
+		if (!byval_cycle_sig(sign, st->ident, path, 1)) {
 			return 0;
 		}
 	}
