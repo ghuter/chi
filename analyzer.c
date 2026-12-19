@@ -351,7 +351,8 @@ static const int promotiontable[NLANGTYPE][NLANGTYPE] = {
 };
 
 static Bool analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr typeinfo, int nsym);
-static Bool analyzeimplcall(AnalyzeCtx *ctx, ECall *call, Mem *expr, SSign *fun, intptr convtab, int nconv, int nsym, intptr *type, int *ptrlvl);
+static Bool analyzeimplcall(AnalyzeCtx *ctx, ECall *call, Mem *expr, SSign *fun, SModSign *sign, intptr convtab, int nconv, int nsym, intptr *type, int *ptrlvl);
+static Bool impl_verify_generics(intptr ident, intptr generics, intptr *convtab, int *nconv, SModSign *sign);
 
 void
 printsymbols(FILE *fd, Symbols *syms)
@@ -773,6 +774,131 @@ isgeneric(intptr type)
 	}
 	const char* str = identstr(type);
 	return isupper(str[0]) && str[1] == '\0';
+}
+
+static void
+append_escaped(char *buf, int *off, size_t cap, const char *s)
+{
+	while (*s != '\0' && (size_t)*off + 2 < cap) {
+		if (*s == '_') {
+			buf[(*off)++] = '_';
+			buf[(*off)++] = 'u';
+		} else {
+			buf[(*off)++] = *s;
+		}
+		s++;
+	}
+}
+
+// Canonical C name of a monomorphized signature type or vtable:
+//   base1 [__base2] [__arg0]...
+// with '_' escaped to '_u' inside mangled segments.  Returns -1 when the
+// signature has no generic parameters or the concrete arguments are unknown.
+intptr
+chi_inst_cname(intptr base1, intptr base2, SModSign *sign, intptr convtab, int nconv)
+{
+	if (sign == NULL || sign->generics == PTRNIL || convtab == PTRNIL || convtab < 0) {
+		return -1;
+	}
+	SGenerics *g = (SGenerics*) ftptr(&ftast, sign->generics);
+	if (g == NULL || g->ngen <= 0 || nconv < g->ngen) {
+		return -1;
+	}
+	char buf[2048];
+	int off = 0;
+	append_escaped(buf, &off, sizeof(buf), identstr(base1));
+	if (base2 != -1) {
+		if (off + 2 >= (int)sizeof(buf)) return -1;
+		buf[off++] = '_';
+		buf[off++] = '_';
+		append_escaped(buf, &off, sizeof(buf), identstr(base2));
+	}
+	intptr *gens = (intptr*) ftptr(&ftast, g->generics);
+	for (int i = 0; i < g->ngen; i++) {
+		intptr real = searchreal(convtab, nconv, gens[i]);
+		if (real == PTRNIL || real <= 0 || isgeneric(real)) {
+			return -1;
+		}
+		if (off + 2 >= (int)sizeof(buf)) return -1;
+		buf[off++] = '_';
+		buf[off++] = '_';
+		append_escaped(buf, &off, sizeof(buf), identstr(real));
+	}
+	buf[off] = '\0';
+	Str s = { .data = (uint8_t*) buf, .len = (size_t) off };
+	return stri_insert(s);
+}
+
+typedef struct {
+	intptr cname;
+	SModSign *sign;
+	intptr struct_ident;
+	intptr convtab;
+	int nconv;
+} InstTypeInfo;
+
+#define ANA_MAXINSTTYPE 256
+static InstTypeInfo ana_insttypes[ANA_MAXINSTTYPE];
+static int ana_ninsttypes = 0;
+
+static intptr
+canon_inst_struct(SModSign *sign, intptr type, intptr convtab, int nconv)
+{
+	if (sign == NULL || sign->generics == PTRNIL || convtab == PTRNIL || convtab < 0) {
+		return type;
+	}
+	if (searchgenstruct(sign, type) == NULL) {
+		return type;
+	}
+	intptr cname = chi_inst_cname(sign->ident, type, sign, convtab, nconv);
+	if (cname < 0) {
+		return type;
+	}
+	for (int i = 0; i < ana_ninsttypes; i++) {
+		if (ana_insttypes[i].cname == cname) {
+			return cname;
+		}
+	}
+	if (ana_ninsttypes < ANA_MAXINSTTYPE) {
+		ana_insttypes[ana_ninsttypes++] = (InstTypeInfo) {
+			.cname = cname, .sign = sign, .struct_ident = type,
+			.convtab = convtab, .nconv = nconv,
+		};
+	}
+	return cname;
+}
+
+static InstTypeInfo*
+find_insttype(intptr cname)
+{
+	for (int i = 0; i < ana_ninsttypes; i++) {
+		if (ana_insttypes[i].cname == cname) {
+			return &ana_insttypes[i];
+		}
+	}
+	return NULL;
+}
+
+Bool
+chi_is_inst_type(intptr type)
+{
+	return find_insttype(type) != NULL;
+}
+
+static void
+resolve_inst_member(InstTypeInfo *it, intptr mtype, int mptrlvl, intptr *out, int *outptrlvl)
+{
+	intptr t = mtype;
+	if (isgeneric(t)) {
+		intptr real = searchreal(it->convtab, it->nconv, t);
+		if (real != PTRNIL && real > 0) {
+			t = real;
+		}
+	} else if (searchgenstruct(it->sign, t) != NULL) {
+		t = canon_inst_struct(it->sign, t, it->convtab, it->nconv);
+	}
+	*out = t;
+	*outptrlvl = mptrlvl;
 }
 
 int
@@ -1354,6 +1480,30 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 	return 0;
 }
 
+static SStruct*
+find_param_struct(AnalyzeCtx *ctx, intptr ident, SModSign **out_sign, SSignature **out_param)
+{
+	if (ctx == NULL || ctx->sign == NULL || ctx->sign->signatures == PTRNIL) {
+		return NULL;
+	}
+	SSignatures *params = (SSignatures*) ftptr(&ftast, ctx->sign->signatures);
+	SSignature *p = (SSignature*) ftptr(&ftast, params->signs);
+	for (int i = 0; i < params->nsign; i++) {
+		Symbol *ms = searchtopdcl_vis(modsym + MODSIGN, p[i].signature);
+		if (ms == NULL) {
+			continue;
+		}
+		SModSign *psign = (SModSign*) ftptr(&ftast, ms->stmt);
+		SStruct *st = searchgenstruct(psign, ident);
+		if (st != NULL) {
+			if (out_sign) *out_sign = psign;
+			if (out_param) *out_param = &p[i];
+			return st;
+		}
+	}
+	return NULL;
+}
+
 static Symbol*
 searchstruct(AnalyzeCtx *ctx, intptr ident)
 {
@@ -1375,6 +1525,16 @@ searchstruct(AnalyzeCtx *ctx, intptr ident)
 
 		SStruct *gst = searchgenstruct(ctx->sign, ident);
 		if (gst == NULL) {
+			SStruct *pst = find_param_struct(ctx, ident, NULL, NULL);
+			if (pst != NULL) {
+				intptr off = ftidx(&ftast, (const uint8_t*) pst);
+				Symbol *gs = (Symbol*) ftptr(&ftsym, genstructsym.array);
+				for (int i = 0; i < genstructsym.nsym; i++) {
+					if (gs[i].stmt == off) {
+						return gs + i;
+					}
+				}
+			}
 			ERR("The generic struct <%s> ins't defined in the signature <%s>.", identstr(ident), identstr(ctx->sign->ident));
 			return NULL;
 		}
@@ -1393,6 +1553,7 @@ searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 {
 	// search among the impls.
 	Symbol *sym = searchtopdcl_vis(modsym + MODIMPL, realmod);
+	intptr generics = PTRNIL;
 	// search among the definitions.
 	if (sym == NULL) {
 		sym = searchtopdcl_vis(modsym + MODDEF, realmod);
@@ -1416,6 +1577,7 @@ searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 
 		*convtab = def->convtab;
 		*nconv = def->nconv;
+		generics = def->generics;
 	} else {
 		SModImpl *impl = (SModImpl*) ftptr(&ftast, sym->stmt);
 		assert(impl->kind == SMODIMPL || impl->kind == SDECLMODIMPL);
@@ -1423,6 +1585,7 @@ searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 
 		*convtab = impl->convtab;
 		*nconv = impl->nconv;
+		generics = impl->generics;
 	}
 
 	if (sym == NULL) {
@@ -1432,6 +1595,14 @@ searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 
 	SModSign *sign = (SModSign*) ftptr(&ftast, sym->stmt);
 	assert(sign->kind == SMODSIGN);
+
+	// A module called from a global initializer may be analyzed before the
+	// module's own analysis pass. Build its generic conversion table lazily.
+	if (sign->generics != PTRNIL && (*convtab == PTRNIL || *convtab < 0)) {
+		if (!impl_verify_generics(realmod, generics, convtab, nconv, sign)) {
+			return 0;
+		}
+	}
 
 	return sign;
 }
@@ -1484,8 +1655,25 @@ analyzestruct(AnalyzeCtx *ctx, EStruct *st, intptr *type, int nsym)
 	return 1;
 }
 
+static intptr
+target_call_type(SModSign *sign, intptr type, intptr convtab, int nconv, Bool concrete)
+{
+	if (type == PTRNIL) {
+		return PTRNIL;
+	}
+	if (isgeneric(type)) {
+		intptr real = type;
+		getrealtype(type, convtab, nconv, real);
+		return real;
+	}
+	if (concrete && sign != NULL) {
+		return canon_inst_struct(sign, type, convtab, nconv);
+	}
+	return type;
+}
+
 static Bool
-analyzesignparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr identmod, SSign *fun, intptr convtab, int nconv, int nsym)
+analyzesignparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr identmod, SSign *fun, SModSign *sign, intptr convtab, int nconv, Bool concrete, int nsym)
 {
 	intptr *exprs = (intptr*) ftptr(&ftast, callparams);
 	SMember *params = (SMember*) ftptr(&ftast, fun->params);
@@ -1495,8 +1683,7 @@ analyzesignparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr ide
 		return 0;
 	}
 	for (int i = 0; i < ncallparam; i++) {
-		intptr realtype = PTRNIL;
-		getrealtype(params[i].type, convtab, nconv, realtype);
+		intptr realtype = target_call_type(sign, params[i].type, convtab, nconv, concrete);
 		assert(realtype > 0);
 
 		intptr type = PTRNIL;
@@ -1519,10 +1706,9 @@ analyzesignparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr ide
 }
 
 static Bool
-analyzesignreturn(ECall *call, Mem *expr, SSign *fun, intptr convtab, int nconv, intptr *type, int *ptrlvl)
+analyzesignreturn(ECall *call, Mem *expr, SSign *fun, SModSign *sign, intptr convtab, int nconv, Bool concrete, intptr *type, int *ptrlvl)
 {
-	intptr realtype = PTRNIL;
-	getrealtype(fun->type, convtab, nconv, realtype);
+	intptr realtype = target_call_type(sign, fun->type, convtab, nconv, concrete);
 	assert(realtype != PTRNIL || fun->type == PTRNIL);
 
 	call->type = realtype;
@@ -1610,7 +1796,7 @@ analyzeskelparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr ide
 }
 
 static SSign*
-searchtopcall(intptr identfun, intptr identmod, intptr *convtab, int *nconv)
+searchtopcall(intptr identfun, intptr identmod, intptr *convtab, int *nconv, SModSign **outsign)
 {
 	SModSign *sign = searchmodsign(identmod, convtab, nconv);
 	if (sign == NULL) {
@@ -1624,11 +1810,14 @@ searchtopcall(intptr identfun, intptr identmod, intptr *convtab, int *nconv)
 		return 0;
 	}
 
+	if (outsign != NULL) {
+		*outsign = sign;
+	}
 	return fun;
 }
 
 static SSign*
-searchimplcall(AnalyzeCtx *ctx, intptr identfun, intptr identmod, intptr *convtab, int *nconv)
+searchimplcall(AnalyzeCtx *ctx, intptr identfun, intptr identmod, intptr *convtab, int *nconv, SModSign **outsign)
 {
 	assert(ctx->impl->kind == SMODIMPL);
 
@@ -1666,19 +1855,23 @@ searchimplcall(AnalyzeCtx *ctx, intptr identfun, intptr identmod, intptr *convta
 		return 0;
 	}
 
+	if (outsign != NULL) {
+		*outsign = sign;
+	}
 	return fun;
 
 }
 
 static Bool
-analyzeimplcall(AnalyzeCtx *ctx, ECall *call, Mem *expr, SSign *fun, intptr convtab, int nconv, int nsym, intptr *type, int *ptrlvl)
+analyzeimplcall(AnalyzeCtx *ctx, ECall *call, Mem *expr, SSign *fun, SModSign *sign, intptr convtab, int nconv, int nsym, intptr *type, int *ptrlvl)
 {
-	if (!analyzesignreturn(call, expr, fun, convtab, nconv, type, ptrlvl)) {
+	Bool concrete = (ctx == NULL);
+	if (!analyzesignreturn(call, expr, fun, sign, convtab, nconv, concrete, type, ptrlvl)) {
 		ERR("Error when analyzing the return type of a module function.");
 		return 0;
 	}
 
-	if (!analyzesignparams(ctx, call->params, call->nparam, expr->addr, fun, convtab, nconv, nsym)) {
+	if (!analyzesignparams(ctx, call->params, call->nparam, expr->addr, fun, sign, convtab, nconv, concrete, nsym)) {
 		ERR("Error when analyzing the params of a module function.");
 		return 0;
 	}
@@ -1776,27 +1969,29 @@ analyzemodcall(AnalyzeCtx *ctx, EAccess *a, ECall *call, intptr *type, int *ptrl
 		} else {
 			intptr convtab = PTRNIL;
 			int nconv = 0;
+			SModSign *targetsign = NULL;
 
-			SSign *fun = searchimplcall(ctx, a->ident, expr->addr, &convtab, &nconv);
+			SSign *fun = searchimplcall(ctx, a->ident, expr->addr, &convtab, &nconv, &targetsign);
 			if (fun == NULL) {
 				ERR("Function not found in the impl.");
 				return 0;
 			}
 
-			return analyzeimplcall(ctx, call, expr, fun, convtab, nconv, nsym, type, ptrlvl);
+			return analyzeimplcall(ctx, call, expr, fun, targetsign, convtab, nconv, nsym, type, ptrlvl);
 		}
 	}
 
 	intptr convtab = PTRNIL;
 	int nconv = 0;
+	SModSign *targetsign = NULL;
 
-	SFun *fun = searchtopcall(a->ident, expr->addr, &convtab, &nconv);
+	SFun *fun = searchtopcall(a->ident, expr->addr, &convtab, &nconv, &targetsign);
 	if (fun == NULL) {
 		ERR("Function not found in the modules.");
 		return 0;
 	}
 
-	return analyzeimplcall(ctx, call, expr, fun, convtab, nconv, nsym, type, ptrlvl);
+	return analyzeimplcall(ctx, call, expr, fun, targetsign, convtab, nconv, nsym, type, ptrlvl);
 }
 
 
@@ -1826,26 +2021,28 @@ analyzestmtmodcall(AnalyzeCtx *ctx, SAccessMod *a, int nsym)
 		} else {
 			intptr convtab = PTRNIL;
 			int nconv = 0;
+			SModSign *targetsign = NULL;
 
-			SSign *fun = searchimplcall(ctx, call->ident, a->mod, &convtab, &nconv);
+			SSign *fun = searchimplcall(ctx, call->ident, a->mod, &convtab, &nconv, &targetsign);
 			if (fun == NULL) {
 				ERR("Function not found in the impl.");
 				return 0;
 			}
-			return analyzesignparams(ctx, call->params, call->nparam, a->mod, fun, convtab, nconv, nsym);
+			return analyzesignparams(ctx, call->params, call->nparam, a->mod, fun, targetsign, convtab, nconv, 0, nsym);
 		}
 	}
 
 	intptr convtab = PTRNIL;
 	int nconv = 0;
+	SModSign *targetsign = NULL;
 
-	SFun *fun = searchtopcall(call->ident, a->mod, &convtab, &nconv);
+	SFun *fun = searchtopcall(call->ident, a->mod, &convtab, &nconv, &targetsign);
 	if (fun == NULL) {
 		ERR("Function not found in the modules.");
 		return 0;
 	}
 
-	return analyzesignparams(ctx, call->params, call->nparam, a->mod, fun, convtab, nconv, nsym);
+	return analyzesignparams(ctx, call->params, call->nparam, a->mod, fun, targetsign, convtab, nconv, 1, nsym);
 }
 
 static SSign*
@@ -2037,8 +2234,28 @@ analyzeaccess(AnalyzeCtx *ctx, EAccess *ac, intptr *type, int *ptrlvl, int nsym)
 		return 0;
 	}
 
+	InstTypeInfo *it = find_insttype(structtype);
+	if (it != NULL) {
+		SStruct *st = searchgenstruct(it->sign, it->struct_ident);
+		if (st == NULL) {
+			ERR("The instantiated struct <%s> is not defined in signature <%s>.", identstr(it->struct_ident), identstr(it->sign->ident));
+			return 0;
+		}
+		SMember *sm = searchmember(st->members, st->nmember, ac->ident);
+		if (sm == NULL) {
+			ERR("Access to a field that doesn't exist <%s.%s>.", identstr(st->ident), identstr(ac->ident));
+			return 0;
+		}
+		resolve_inst_member(it, sm->type, sm->ptrlvl, &ac->type, &ac->ptrlvl);
+		*type = ac->type;
+		*ptrlvl = ac->ptrlvl;
+		return 1;
+	}
+
 	Symbol *s = searchstruct(ctx, structtype);
-	assert(s != NULL);
+	if (s == NULL) {
+		return 0;
+	}
 
 	SStruct* st = (SStruct*) ftptr(&ftast, s->stmt);
 	assert(st != NULL);
@@ -2050,8 +2267,26 @@ analyzeaccess(AnalyzeCtx *ctx, EAccess *ac, intptr *type, int *ptrlvl, int nsym)
 	}
 
 	intptr realtype = sm->type;
+	if (ctx != NULL && ctx->sign != NULL && searchgenstruct(ctx->sign, structtype) == NULL) {
+		SModSign *psign = NULL;
+		SSignature *pp = NULL;
+		if (find_param_struct(ctx, structtype, &psign, &pp) != NULL
+		    && isgeneric(realtype) && pp != NULL && pp->generics != PTRNIL
+		    && psign != NULL && psign->generics != PTRNIL) {
+			SGenerics *pg = (SGenerics*) ftptr(&ftast, psign->generics);
+			SGenerics *pga = (SGenerics*) ftptr(&ftast, pp->generics);
+			intptr *pgen = (intptr*) ftptr(&ftast, pg->generics);
+			intptr *pagen = (intptr*) ftptr(&ftast, pga->generics);
+			for (int j = 0; j < pg->ngen; j++) {
+				if (pgen[j] == realtype && j < pga->ngen) {
+					realtype = pagen[j];
+					break;
+				}
+			}
+		}
+	}
 	if (ctx != NULL && ctx->impl != NULL) {
-		getrealtype(sm->type, ctx->impl->convtab, ctx->impl->nconv, realtype);
+		getrealtype(realtype, ctx->impl->convtab, ctx->impl->nconv, realtype);
 		assert(realtype > 0);
 	}
 
@@ -2711,6 +2946,7 @@ signature_args_defined(SGenerics *g1, SGenerics *g2)
 				return 0;
 			}
 		} else if (!istypedefined(gens[i]) && searchtopdcl(&genstructsym, gens[i]) == NULL) {
+			report_private_if_known(gens[i]);
 			ERR("The type <%s> used as a signature argument is undefined.", identstr(gens[i]));
 			return 0;
 		}
@@ -2776,6 +3012,21 @@ sign_are_generics_defined(intptr generics, intptr signatures)
 	SSignatures *s = (SSignatures*) ftptr(&ftast, signatures);
 	SSignature *signs = (SSignature*) ftptr(&ftast, s->signs);
 	for (int i = 0; i < s->nsign; i++) {
+		for (int j = 0; j < i; j++) {
+			if (signs[i].ident == signs[j].ident) {
+				ERR("Duplicate module parameter <%s>.", identstr(signs[i].ident));
+				return 0;
+			}
+		}
+		char modfield[256];
+		snprintf(modfield, sizeof(modfield), "%s_Modules", identstr(signs[i].ident));
+		for (int j = 0; j < s->nsign; j++) {
+			if (j != i && strcmp(identstr(signs[j].ident), modfield) == 0) {
+				ERR("Module parameter <%s> collides with the generated bundle field for <%s>.",
+				    identstr(signs[j].ident), identstr(signs[i].ident));
+				return 0;
+			}
+		}
 		if (!sign_is_generic_defined(g, signs + i)) {
 			ERR("Usage of a undefined signature in the definition of a signature.");
 			return 0;
@@ -2788,15 +3039,14 @@ sign_are_generics_defined(intptr generics, intptr signatures)
 static Bool
 sign_is_type_exist(SModSign *s, SGenerics *g, intptr ident, int ptrlvl, Bool verifyptrlvl)
 {
+	(void)ptrlvl;
+	(void)verifyptrlvl;
 	if (istypedefined(ident)) {
 		return 1;
 	}
 
 	if (existgenerics(g, ident)) {
-		if (!verifyptrlvl) {
-			return 1;
-		}
-		return ptrlvl > 0;
+		return 1;
 	}
 
 	if (searchtopdcl(&genstructsym, ident)) {
@@ -2824,7 +3074,7 @@ sign_analyze_stmt(SModSign *sign, SGenerics *g, intptr stmt)
 			}
 			for (int i = 0; i < s->nmember; i++) {
 				if (!sign_is_type_exist(sign, g, m[i].type, m[i].ptrlvl, 1)) {
-					ERR("Using of <%s ptrlvl(%d)> which is undefined or a generic but not a pointer.", identstr(m[i].type), m[i].ptrlvl);
+					ERR("Using of <%s ptrlvl(%d)> which is undefined.", identstr(m[i].type), m[i].ptrlvl);
 					ERR("In the struct <%s>.", identstr(s->ident));
 					return 0;
 				}
@@ -2847,7 +3097,7 @@ sign_analyze_stmt(SModSign *sign, SGenerics *g, intptr stmt)
 			SMember *m = (SMember*) ftptr(&ftast, s->params);
 			for (int i = 0; i < s->nparam; i++) {
 				if (!sign_is_type_exist(sign, g, m[i].type, m[i].ptrlvl, 1)) {
-					ERR("Using of <%s ptrlvl(%d)> which is undefined or a generic but not a pointer.", identstr(m[i].type), m[i].ptrlvl);
+					ERR("Using of <%s ptrlvl(%d)> which is undefined.", identstr(m[i].type), m[i].ptrlvl);
 					ERR("In the fun <%s>.", identstr(s->ident));
 					return 0;
 				}
@@ -2973,6 +3223,7 @@ impl_verify_generics(intptr ident, intptr generics, intptr *convtab, int *nconv,
 
 			for (int i = 0; i < g1->ngen; i++) {
 				if (!istypedefined(t1[i])) {
+					report_private_if_known(t1[i]);
 					ERR("In <%s> the type <%s> is used but never defined.", identstr(ident), identstr(t1[i]));
 					return 0;
 				}

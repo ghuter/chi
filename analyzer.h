@@ -63,6 +63,8 @@ Bool analyzetype(UnknownStmt *stmt);
 void analyzer_reset_files(int nfiles, const uint64_t *visible);
 void analyzer_setfile(int file);
 void analyzer_add_private(intptr orig, int file);
+intptr chi_inst_cname(intptr base1, intptr base2, SModSign *sign, intptr convtab, int nconv);
+Bool chi_is_inst_type(intptr type);
 Bool analyzeglobalcst(SDecl *decl, int nelem, int file, Bool pub);
 Bool analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym);
 Bool analyzemodsign(SModSign *sign);

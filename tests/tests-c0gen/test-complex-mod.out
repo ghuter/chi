@@ -750,60 +750,76 @@ static i32
 f(void);
 
 // --- SIGNATURES
-typedef struct Hasher Hasher;
-typedef struct Hasher__AStruct Hasher__AStruct;
-typedef struct HashMap HashMap;
-typedef struct HashMap__Modules HashMap__Modules;
-typedef struct HashMap__Node HashMap__Node;
-typedef struct HashMap__Map HashMap__Map;
+typedef struct Hasher__i32 Hasher__i32;
+typedef struct Hasher__AStruct__i32 Hasher__AStruct__i32;
+typedef struct Hasher__i8 Hasher__i8;
+typedef struct Hasher__AStruct__i8 Hasher__AStruct__i8;
+typedef struct HashMap__i32__i32 HashMap__i32__i32;
+typedef struct HashMap__i32__i32__Modules HashMap__i32__i32__Modules;
+typedef struct HashMap__Node__i32__i32 HashMap__Node__i32__i32;
+typedef struct HashMap__Map__i32__i32 HashMap__Map__i32__i32;
 
-// signature: Hasher
+// signature: Hasher__i32
 // signature's data types first
-struct Hasher__AStruct {
-	void* x;
+struct Hasher__AStruct__i32 {
+	i32* x;
 };
 
 // signature's function pointers
-typedef i32 (*hash_fn)(void* v);
+typedef i32 (*Hasher__i32__hash_fn)(i32* v);
 
 // signature's vtable
-struct Hasher {
-	hash_fn hash;
+struct Hasher__i32 {
+	Hasher__i32__hash_fn hash;
 };
 
-// signature: HashMap
+// signature: Hasher__i8
 // signature's data types first
-struct HashMap__Node {
-	void* key;
-	void* value;
+struct Hasher__AStruct__i8 {
+	i8* x;
 };
-struct HashMap__Map {
-	HashMap__Node* nodes;
+
+// signature's function pointers
+typedef i32 (*Hasher__i8__hash_fn)(i8* v);
+
+// signature's vtable
+struct Hasher__i8 {
+	Hasher__i8__hash_fn hash;
+};
+
+// signature: HashMap__i32__i32
+// signature's data types first
+struct HashMap__Node__i32__i32 {
+	i32* key;
+	i32* value;
+};
+struct HashMap__Map__i32__i32 {
+	HashMap__Node__i32__i32* nodes;
 	u32 nnode;
 };
 
 // signature's modules
-struct HashMap__Modules {
-	Hasher *H;
+struct HashMap__i32__i32__Modules {
+	Hasher__i32 *H;
 };
 
 // signature's function pointers
-typedef bool (*insert_fn)(HashMap__Modules *__M, HashMap__Map map, void* key, void* value);
-typedef void* (*get_fn)(HashMap__Modules *__M, HashMap__Map map, void* key);
+typedef bool (*HashMap__i32__i32__insert_fn)(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key, i32* value);
+typedef i32* (*HashMap__i32__i32__get_fn)(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key);
 
 // signature's vtable
-struct HashMap {
-	insert_fn insert;
-	get_fn get;
+struct HashMap__i32__i32 {
+	HashMap__i32__i32__insert_fn insert;
+	HashMap__i32__i32__get_fn get;
 };
 
 // --- MODULE DECLARATIONS
-extern Hasher HasherI32;
-extern Hasher HasherI8;
-extern HashMap MachinChose;
-extern HashMap__Modules MachinChose_Modules;
-extern HashMap I32Map;
-extern HashMap__Modules I32Map_Modules;
+extern Hasher__i32 HasherI32;
+extern Hasher__i8 HasherI8;
+extern HashMap__i32__i32 MachinChose;
+extern HashMap__i32__i32__Modules MachinChose_Modules;
+extern HashMap__i32__i32 I32Map;
+extern HashMap__i32__i32__Modules I32Map_Modules;
 
 // --- IMPLEMENTATIONS
 // implementation: HasherI32
@@ -814,12 +830,12 @@ static i32
 HasherI32__hash(i32* v)
 {
 i32 i = 10;
-Hasher__AStruct a = (struct Hasher__AStruct) { .x = &(i) };
+Hasher__AStruct__i32 a = (struct Hasher__AStruct__i32) { .x = &(i) };
 return *((i32*)((a).x));
 }
 
-Hasher HasherI32 = (Hasher) {
-	.hash = (hash_fn)HasherI32__hash,
+Hasher__i32 HasherI32 = {
+	.hash = HasherI32__hash,
 };
 
 // implementation: HasherI8
@@ -832,53 +848,53 @@ HasherI8__hash(i8* v)
 return 0;
 }
 
-Hasher HasherI8 = (Hasher) {
-	.hash = (hash_fn)HasherI8__hash,
+Hasher__i8 HasherI8 = {
+	.hash = HasherI8__hash,
 };
 
 // implementation: MachinChose
 static bool
-MachinChose__insert(HashMap__Modules *__M, HashMap__Map map, i32* key, i32* value);
+MachinChose__insert(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key, i32* value);
 static i32*
-MachinChose__get(HashMap__Modules *__M, HashMap__Map map, i32* key);
+MachinChose__get(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key);
 
 static bool
-MachinChose__insert(HashMap__Modules *__M, HashMap__Map map, i32* key, i32* value)
+MachinChose__insert(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key, i32* value)
 {
 return 1;
 }
 static i32*
-MachinChose__get(HashMap__Modules *__M, HashMap__Map map, i32* key)
+MachinChose__get(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key)
 {
 i32 x = 10;
 return &(x);
 }
 
-HashMap MachinChose = (HashMap) {
-	.insert = (insert_fn)MachinChose__insert,
-	.get = (get_fn)MachinChose__get,
+HashMap__i32__i32 MachinChose = {
+	.insert = MachinChose__insert,
+	.get = MachinChose__get,
 };
-HashMap__Modules MachinChose_Modules = {
+HashMap__i32__i32__Modules MachinChose_Modules = {
 	.H = &HasherI32,
 };
 
 // --- SKELETONS
-// skeleton: SHashMap
+// skeleton: SHashMap__i32__i32
 static bool
-SHashMap__insert(HashMap__Modules *__M, HashMap__Map map, void* key, void* value);
-static void*
-SHashMap__get(HashMap__Modules *__M, HashMap__Map map, void* key);
+SHashMap__i32__i32__insert(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key, i32* value);
+static i32*
+SHashMap__i32__i32__get(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key);
 
 static bool
-SHashMap__insert(HashMap__Modules *__M, HashMap__Map map, void* key, void* value)
+SHashMap__i32__i32__insert(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key, i32* value)
 {
 return 1;
 }
-static void*
-SHashMap__get(HashMap__Modules *__M, HashMap__Map map, void* key)
+static i32*
+SHashMap__i32__i32__get(HashMap__i32__i32__Modules *__M, HashMap__Map__i32__i32 map, i32* key)
 {
-HashMap__Node* nodes = (map).nodes;
-HashMap__Node n = *((HashMap__Node*)(nodes));
+HashMap__Node__i32__i32* nodes = (map).nodes;
+HashMap__Node__i32__i32 n = *((HashMap__Node__i32__i32*)(nodes));
 __M->H->hash(key);
 i32 x = __M->H->hash(key);
 return (n).value;
@@ -886,11 +902,11 @@ return (n).value;
 
 // --- DEFINITIONS
 // definition: I32Map
-HashMap I32Map = (HashMap) {
-	.insert = SHashMap__insert,
-	.get = SHashMap__get,
+HashMap__i32__i32 I32Map = {
+	.insert = SHashMap__i32__i32__insert,
+	.get = SHashMap__i32__i32__get,
 };
-HashMap__Modules I32Map_Modules = {
+HashMap__i32__i32__Modules I32Map_Modules = {
 	.H = &HasherI32,
 };
 
