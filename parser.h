@@ -335,6 +335,9 @@ typedef struct {
 	intptr expr; // ftast -> UnknownExpr*
 	intptr type; // ftident -> char*
 	int    ptrlvl;
+	Bool   istype;  // sizeof(<type>)
+	intptr ttype;   // ftident -> char*
+	int       tptrlvl;
 } EUnop;
 
 typedef struct {

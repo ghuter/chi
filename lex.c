@@ -284,20 +284,24 @@ peek_literal(int *d)
 }
 
 static int
-peek_identifier(char *buf, char c)
+peek_identifier(char *buf, size_t sz, char c)
 {
-	int len = 0;
-	while (9) {
+	size_t len = 0;
+	while (1) {
+		if (len + 1 >= sz) {
+			fprintf(stderr, "lexer: identifier too long\n");
+			exit(1);
+		}
 		buf[len++] = c;
 		c = peekc();
 
-		if (!(isalnum(c) || c == '_')) {
+		if (!(isalnum((unsigned char)c) || c == '_')) {
 			break;
 		}
 		forward();
 	}
-	buf[len++] = 0;
-	return len;
+	buf[len] = '\0';
+	return (int) len + 1;
 }
 
 static Tok
@@ -312,7 +316,7 @@ peek(void)
 		return t;
 	}
 
-	char buf[64];
+	char buf[256];
 	char c;
 
 	if (hold) {
@@ -341,11 +345,12 @@ peek(void)
 		break;
 	case ' ': // fallthrough
 	case '\t':
+	case '\r':
 		tok.type = SPC;
 		do {
 			forward();
 			c = peekc();
-		} while (c == ' ' || c == '\t');
+		} while (c == ' ' || c == '\t' || c == '\r');
 		break;
 	case ';':
 		tok.type = SEMICOLON;
@@ -497,7 +502,7 @@ peek(void)
 			tok.type = peek_immediate(&idx, c);
 		} else {
 			Str str = {0};
-			str.len = peek_identifier(buf, c) - 1;
+			str.len = peek_identifier(buf, sizeof(buf), c) - 1;
 			str.data = (uint8_t*) buf;
 			int i;
 			for (i = NTOK + 1; i < NKEYWORDS; i++) {

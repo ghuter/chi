@@ -197,7 +197,7 @@ static int parse_expression(const ETok *t, const ETok *eoe, intptr *expr);
 static int parse_stmt_block(const ETok *t, intptr *stmt);
 static int parse_call(const ETok *t, intptr ident, intptr *d);
 static int parse_otherop(const ETok *t, const ETok *eoe, intptr *expr);
-static int parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt);
+static int parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock);
 
 static void
 printptrlvl(FILE *fd, int ptrlvl)
@@ -389,6 +389,13 @@ printstmt(FILE *fd, intptr stmt)
 		fprintf(fd, ")");
 		return;
 	}
+	case SBLOCK: {
+		SBlock *blk = (SBlock*) ptr;
+		fprintf(fd, "%s(", stmtstrs[*ptr]);
+		printstmt(fd, blk->stmt);
+		fprintf(fd, ")");
+		return;
+	}
 	case SFOR: {
 		SFor *_for = (SFor*) ptr;
 		fprintf(fd, "%s(", stmtstrs[*ptr]);
@@ -501,6 +508,10 @@ printstmt(FILE *fd, intptr stmt)
 void
 printexpr(FILE* fd, intptr expr)
 {
+	if (expr == -1) {
+		fprintf(fd, "NOP");
+		return;
+	}
 	UnknownExpr* ptr = (UnknownExpr*) ftptr(&ftast, expr);
 	switch (*ptr) {
 	case ENONE:
@@ -549,7 +560,12 @@ printexpr(FILE* fd, intptr expr)
 	case EUNOP: {
 		EUnop *unop = (EUnop*) ptr;
 		fprintf(fd, "%s(%s, ", exprstrs[*ptr], uopstrs[unop->op]);
-		printexpr(fd, unop->expr);
+		if (unop->istype) {
+			fprintf(fd, "TYPE ");
+			printtype(fd, unop->ttype, unop->tptrlvl);
+		} else {
+			printexpr(fd, unop->expr);
+		}
 		fprintf(fd, ") : ");
 		printtype(fd, unop->type, unop->ptrlvl);
 		return;
@@ -939,7 +955,7 @@ parse_stmt_if(const ETok *t, intptr *stmt)
 
 	intptr ifstmt = -1;
 	intptr elsestmt = -1;
-	res = parse_fun_stmt(t + i, eoe, &ifstmt);
+	res = parse_fun_stmt(t + i, eoe, &ifstmt, 0);
 	if (res < 0) {
 		ERR("parsing statements in a if statement");
 		return -1;
@@ -949,7 +965,7 @@ parse_stmt_if(const ETok *t, intptr *stmt)
 	const ETok eoeelse[] = {SEMICOLON, UNDEFINED};
 	if (t[i] == ELSE) {
 		i++;
-		res = parse_fun_stmt(t + i, eoeelse, &elsestmt);
+		res = parse_fun_stmt(t + i, eoeelse, &elsestmt, 0);
 		if (res < 0) {
 			ERR("Error when parsing the else stmt.");
 			return -1;
@@ -972,7 +988,7 @@ parse_stmt_for(const ETok *t, intptr *stmt)
 	int res = -1;
 	intptr stmt1, stmt2, expr, forstmt = -1;
 
-	res = parse_fun_stmt(t + i, eoe, &stmt1);
+	res = parse_fun_stmt(t + i, eoe, &stmt1, 0);
 	if (res < 0) {
 		ERR("Error when parsing the first statement of a forloop. Exepects: `for` `stmt`; `expr` `;` `stmt` `{` stmt `}`");
 		return -1;
@@ -993,7 +1009,7 @@ parse_stmt_for(const ETok *t, intptr *stmt)
 	}
 	i++;
 
-	res = parse_fun_stmt(t + i, eoe2, &stmt2);
+	res = parse_fun_stmt(t + i, eoe2, &stmt2, 0);
 	if (res < 0) {
 		ERR("Error when parsing the second statement of a forloop. Exepects: `for` `stmt`; `expr` `;` `stmt` `{` stmt `}`");
 		return -1;
@@ -1005,7 +1021,7 @@ parse_stmt_for(const ETok *t, intptr *stmt)
 		i--;
 	}
 
-	res = parse_fun_stmt(t + i, eoe, &forstmt);
+	res = parse_fun_stmt(t + i, eoe, &forstmt, 0);
 	if (res < 0) {
 		ERR("Error when parsing statements in a forloop.");
 		return -1;
@@ -1031,25 +1047,28 @@ parse_stmt_block(const ETok *t, intptr *stmt)
 	const ETok eoe[] = {SEMICOLON, UNDEFINED};
 	int i = 0;
 	int res = -1;
-	intptr retaddr;
+	intptr retaddr = -1;
 	intptr *saveaddr = &retaddr;
 
-	if (t[i] == RBRACES) {
-		intptr naddr = ftalloc(&ftast, sizeof(UnknownStmt));
-		UnknownStmt *n = (UnknownStmt*) ftptr(&ftast, naddr);
-		*n = SNOP;
-		*stmt = naddr;
-		return i + 1;
-	}
-
 	for (;;) {
-		res = parse_fun_stmt(t + i, eoe, saveaddr);
+		// Empty statements are ignored.
+		while (t[i] == SEMICOLON) {
+			i++;
+		}
+		if (t[i] == RBRACES) {
+			break;
+		}
+
+		res = parse_fun_stmt(t + i, eoe, saveaddr, 1);
 		if (res < 0) {
 			ERR("parsing fun statements");
 			return -1;
 		}
 		i += res;
 
+		while (t[i] == SEMICOLON) {
+			i++;
+		}
 		if (t[i] == RBRACES) {
 			break;
 		}
@@ -1062,6 +1081,13 @@ parse_stmt_block(const ETok *t, intptr *stmt)
 		seq->stmt = cpy;
 		seq->nxt = -1;
 		saveaddr = &seq->nxt;
+	}
+
+	if (retaddr == -1) {
+		intptr naddr = ftalloc(&ftast, sizeof(UnknownStmt));
+		UnknownStmt *n = (UnknownStmt*) ftptr(&ftast, naddr);
+		*n = SNOP;
+		retaddr = naddr;
 	}
 	*stmt = retaddr;
 
@@ -1079,7 +1105,7 @@ static const ETok assigneoe[] = {
 };
 
 static int
-parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt)
+parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock)
 {
 	int i = 0;
 	int res = -1;
@@ -1181,6 +1207,13 @@ parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt)
 	case LBRACES: {
 		i++;
 		res = parse_stmt_block(t + i, stmt);
+		if (res >= 0 && wrapblock) {
+			intptr baddr = ftalloc(&ftast, sizeof(SBlock));
+			SBlock *b = (SBlock*) ftptr(&ftast, baddr);
+			b->kind = SBLOCK;
+			b->stmt = *stmt;
+			*stmt = baddr;
+		}
 		break;
 	}
 	default: {
@@ -1190,7 +1223,7 @@ parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt)
 			*stmt = naddr;
 			UnknownStmt *n = (UnknownStmt*) ftptr(&ftast, naddr);
 			*n = SNOP;
-			return i;
+			return i + (t[i] == SEMICOLON ? 1 : 0);
 		}
 
 		res = -1;
@@ -1246,7 +1279,7 @@ parse_toplevel_fun(const ETok *t, const intptr ident, intptr *stmt)
 		return i;
 	}
 
-	res = parse_fun_stmt(t + i, eoe, &fun->stmt);
+	res = parse_fun_stmt(t + i, eoe, &fun->stmt, 0);
 	if (res < 0) {
 		ERR("parsing fun statements");
 		return -1;
@@ -1322,6 +1355,12 @@ parse_stmts(const ETok *t, intptr *stmtlst, int *nstmt)
 	*nstmt = 0;
 	intptr stmts[LOCALSZ];
 	while (t[i] != RBRACES) {
+		while (t[i] == SEMICOLON) {
+			i++;
+		}
+		if (t[i] == RBRACES) {
+			break;
+		}
 		assert(*nstmt < LOCALSZ);
 
 		Bool pub = 0;
@@ -1707,7 +1746,7 @@ static int
 parse_toplevel_enum(const ETok *t)
 {
 	(void)t;
-	TODO("Toplevel enum");
+	ERR("Enums are not supported yet.");
 	return -1;
 }
 
@@ -2198,6 +2237,9 @@ parse_unop(const ETok *t, const ETok *eoe, intptr *expr)
 		unop->op = add;
 		unop->type = -1;
 		unop->ptrlvl = 0;
+		unop->istype = 0;
+		unop->ttype = -1;
+		unop->tptrlvl = 0;
 
 		// Parse the following expression
 		intptr nxt = 0;
@@ -2519,6 +2561,25 @@ inserttopdcl(Symbols *syms, intptr ident, intptr stmt)
 	return 1;
 }
 
+static Bool
+top_ident_exists(intptr ident, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM])
+{
+	Symbols *tables[3 + NMODSYM] = {signatures, identsym, typesym};
+	for (int i = 0; i < NMODSYM; i++) {
+		tables[3 + i] = modsym + i;
+	}
+	for (int i = 0; i < 3 + NMODSYM; i++) {
+		Symbols *s = tables[i];
+		Symbol *sym = (Symbol*) ftptr(&ftsym, s->array);
+		for (int j = 0; j < s->nsym; j++) {
+			if (sym[j].ident == ident) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 int
 parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM], StmtArray *pubsym, StmtArray *imports)
 {
@@ -2527,12 +2588,18 @@ parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typ
 	int stmt = -1;
 
 	while (t[i] != EOI) {
+		while (t[i] == SEMICOLON) {
+			i++;
+		}
+		if (t[i] == EOI) {
+			break;
+		}
 		int add = 0;
 		Bool pub = 0;
 		res = parse_toplevel(t + i, &stmt, &pub);
 		if (res < 0) {
 			fprintf(stderr, "Error when parsing toplevel stmt.\n");
-			return 1;
+			return -1;
 		}
 		i += res;
 
@@ -2548,22 +2615,33 @@ parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typ
 		case SDECL: {
 			SDecl* decl = ((SDecl*) stmtptr);
 			ident = decl->ident;
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+				res = 0;
+				break;
+			}
 			res = inserttopdcl(identsym, ident, stmt);
 			break;
 		}
 		case SSTRUCT: {
 			ident = ((SStruct*) stmtptr)->ident;
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+				res = 0;
+				break;
+			}
 			res = inserttopdcl(typesym, ident, stmt);
 			break;
 		}
 		case SFUN: //fallthrough
 		case SSIGN: {
 			ident = ((SFun*) stmtptr)->ident;
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+				res = 0;
+				break;
+			}
 			res = inserttopdcl(signatures, ident, stmt);
 			break;
 		}
 		case SIMPORT: {
-			TODO("save imports");
 			intptr *array = (intptr*) ftptr(&ftsym, imports->stmts);
 			array[imports->nstmt] = stmt;
 			imports->nstmt += 1;
@@ -2582,6 +2660,10 @@ parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typ
 		// fallthrough
 		case SMODSIGN: {
 			ident = ((SModDef*) stmtptr)->ident;
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+				res = 0;
+				break;
+			}
 			res = inserttopdcl(modsym + add, ident, stmt);
 			break;
 		}
