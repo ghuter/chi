@@ -1,0 +1,61 @@
+puts :: fun (ch: ^u8) i32;
+malloc :: fun (n: u64) ^u8;
+free :: fun (p: ^u8);
+
+mixedAdd :: fun (a: f64) f64 {
+	return a + 1;
+}
+
+main :: fun () i32 {
+	a :: 20;
+	b :: 6;
+
+	if a + b != 26 { puts("fail add"); return 1; }
+	if a - b != 14 { puts("fail sub"); return 1; }
+	if a * b != 120 { puts("fail mul"); return 1; }
+	if a / b != 3 { puts("fail div"); return 1; }
+	if a % b != 2 { puts("fail mod"); return 1; }
+	if -a + a != 0 { puts("fail neg"); return 1; }
+
+	if (a & b) != 4 { puts("fail band"); return 1; }
+	if (a | b) != 22 { puts("fail bor"); return 1; }
+	if (a ^ b) != 18 { puts("fail bxor"); return 1; }
+	if (~0) != -1 { puts("fail bnot"); return 1; }
+	if (1 << 5) != 32 { puts("fail shl"); return 1; }
+	if (64 >> 2) != 16 { puts("fail shr"); return 1; }
+
+	if !(a > b) { puts("fail gt"); return 1; }
+	if !(b < a) { puts("fail lt"); return 1; }
+	if !(a >= 20) { puts("fail ge"); return 1; }
+	if !(b <= 6) { puts("fail le"); return 1; }
+	if !(a != b) { puts("fail ne"); return 1; }
+	if !(a == 20) { puts("fail eq"); return 1; }
+
+	if !(true && !false) { puts("fail land"); return 1; }
+	if !(false || true) { puts("fail lor"); return 1; }
+	if !!!true { puts("fail lnot"); return 1; }
+
+	x :: 7.5;
+	y :: 2.5;
+	if x + y != 10.0 { puts("fail fadd"); return 1; }
+	if x - y != 5.0 { puts("fail fsub"); return 1; }
+	if x * y != 18.75 { puts("fail fmul"); return 1; }
+	if x / y != 3.0 { puts("fail fdiv"); return 1; }
+	if !(x > y) { puts("fail fcgt"); return 1; }
+	if x == y { puts("fail fceq"); return 1; }
+	if mixedAdd(2.5) != 3.5 { puts("fail mixed float"); return 1; }
+
+	small :: (300) as u8;
+	if small != 44 { puts("fail cast"); return 1; }
+
+	p :: (malloc(32)) as ^i32;
+	p[0] = 11;
+	p[1] = 22;
+	if p[0] + p[1] != 33 { puts("fail ptr sub"); return 1; }
+	if ^(p + 1) != 22 { puts("fail ptr arith"); return 1; }
+	if ((sizeof(a)) as i32) != 4 { puts("fail sizeof"); return 1; }
+	free((p) as ^u8);
+
+	puts("operators ok");
+	return 0;
+}

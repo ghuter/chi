@@ -1606,7 +1606,7 @@ analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr t
 				ERR("The type <%s> provided by the user can't match the expression type: <%s>.", identstr(typeinfo), exprstrs[*unknown]);
 				return 0;
 			}
-			if (typeinfo == langtype2ident[F32] || typeinfo == langtype2ident[F64] || typeinfo == langtype2ident[BOOL]) {
+			if (typeinfo == langtype2ident[BOOL]) {
 				ERR("The type <%s> provided by the user can't match the expression type: <%s>.", identstr(typeinfo), exprstrs[*unknown]);
 				return 0;
 			}
@@ -2309,6 +2309,17 @@ analyzemodsign(SModSign *sign)
 	if (!sign_are_generics_defined(sign->generics, sign->signatures)) {
 		ERR("The module signature <%s> isn't correct.", identstr(sign->ident));
 		return 0;
+	}
+
+	// Register every data type first so structs can refer to themselves or to
+	// a later struct of the same signature through pointers.
+	intptr* sstmt = (intptr*) ftptr(&ftast, sign->stmts);
+	for (int i = 0; i < sign->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, sstmt[i]);
+		if (*u == SSTRUCT) {
+			SStruct *s = (SStruct*) u;
+			inserttopdcl(&genstructsym, s->ident, sstmt[i]);
+		}
 	}
 
 	// Verify that there is only SSign or SStruct + analyze.

@@ -1,0 +1,68 @@
+puts :: fun (ch: ^u8) i32;
+
+counter := 0;
+
+Stringer :: signature {
+	string :: fun () ^u8;
+}
+
+HelloString :: impl Stringer {
+	string :: fun () ^u8 {
+		return "Hello from impl";
+	}
+}
+
+SStringer :: skeleton Stringer {
+	string :: fun () ^u8 {
+		return "Hello from skeleton";
+	}
+}
+
+AStringer :: define SStringer;
+
+Counter :: signature {
+	next :: fun () i32;
+}
+
+NextCounter :: impl Counter {
+	next :: fun () i32 {
+		counter += 1;
+		return counter;
+	}
+}
+
+List :: signature {
+	Node :: struct {
+		value: i32;
+		next: ^Node;
+	}
+
+	empty :: fun () ^Node;
+}
+
+SList :: skeleton List {
+	empty :: fun () ^Node {
+		return 0 as ^Node;
+	}
+}
+
+L :: define SList;
+
+main :: fun () i32 {
+	puts(HelloString.string());
+	puts(AStringer.string());
+	if NextCounter.next() != 1 {
+		puts("fail counter 1");
+		return 1;
+	}
+	if NextCounter.next() != 2 {
+		puts("fail counter 2");
+		return 1;
+	}
+	if L.empty() != (0 as ^Node) {
+		puts("fail list");
+		return 1;
+	}
+	puts("modules ok");
+	return 0;
+}
