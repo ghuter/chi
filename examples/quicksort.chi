@@ -1,13 +1,10 @@
-// Quicksort in Chi.
+// Quicksort in Chi, using the standard library.
 //
-// Chi has no built-in array type, so the data lives in a C-allocated block
-// addressed through a `^i32` pointer. Pointer subscripting (`values[i]`) is
-// used for indexed reads and writes.
-
-puts :: fun (text: ^u8) i32;
-putchar :: fun (c: i32) i32;
-malloc :: fun (size: u64) ^u8;
-free :: fun (ptr: ^u8);
+// The data lives in a `VecI32` (a monomorphized `Vec[i32]` from std/vec.chi).
+// `values.data` is the vector's contiguous `^i32` buffer; pointer subscripting
+// (`values[i]`) gives indexed reads and writes for the in-place sort. Output
+// uses std/io and std/fmt instead of calling C functions directly.
+import "std/prelude.chi";
 
 // Swap two i32 values through their addresses.
 swap :: fun (a: ^i32, b: ^i32) {
@@ -45,66 +42,54 @@ quicksort :: fun (values: ^i32, low: i32, high: i32) {
 	}
 }
 
-print_i32 :: fun (value: i32) {
-	v := value;
-	if v < 0 {
-		putchar(45); // '-'
-		v = -v;
-	}
-	if v >= 10 {
-		print_i32(v / 10);
-	}
-	putchar(48 + v % 10);
-}
-
-print_values :: fun (values: ^i32, n: i32) {
-	i := 0;
+print_values :: fun (values: ^i32, n: u64) {
+	i : u64 = 0;
 	while i < n {
-		if i > 0 {
-			putchar(32); // ' '
+		if i > (0 as u64) {
+			io_putc(32 as u8); // ' '
 		}
 		print_i32(values[i]);
 		i += 1;
 	}
-	putchar(10); // '\n'
-}
-
-fill :: fun (values: ^i32) {
-	values[0] = 42;
-	values[1] = 7;
-	values[2] = 19;
-	values[3] = 3;
-	values[4] = 42;
-	values[5] = 0;
-	values[6] = -5;
-	values[7] = 11;
-	values[8] = 8;
-	values[9] = 100;
+	io_newline();
 }
 
 main :: fun () i32 {
-	n :: 10;
-	values :: (malloc((n as u64) * sizeof(i32))) as ^i32;
-	fill(values);
+	values := VecI32.with_capacity(10 as u64);
+	if !VecI32.push(@values, 42)
+		|| !VecI32.push(@values, 7)
+		|| !VecI32.push(@values, 19)
+		|| !VecI32.push(@values, 3)
+		|| !VecI32.push(@values, 42)
+		|| !VecI32.push(@values, 0)
+		|| !VecI32.push(@values, -5)
+		|| !VecI32.push(@values, 11)
+		|| !VecI32.push(@values, 8)
+		|| !VecI32.push(@values, 100) {
+		io_println("push failed");
+		VecI32.free(@values);
+		return 1;
+	}
 
-	puts("before:");
-	print_values(values, n);
+	io_println("before:");
+	print_values(values.data, values.len);
 
-	quicksort(values, 0, n - 1);
+	n : i32 = VecI32.len(@values) as i32;
+	quicksort(values.data, 0, n - 1);
 
-	puts("after:");
-	print_values(values, n);
+	io_println("after:");
+	print_values(values.data, values.len);
 
-	i := 1;
+	i : i32 = 1;
 	while i < n {
-		if values[i - 1] > values[i] {
-			puts("quicksort failed");
-			free(values as ^u8);
+		if values.data[i - 1] > values.data[i] {
+			io_println("quicksort failed");
+			VecI32.free(@values);
 			return 1;
 		}
 		i += 1;
 	}
-	puts("quicksort ok");
-	free(values as ^u8);
+	io_println("quicksort ok");
+	VecI32.free(@values);
 	return 0;
 }
