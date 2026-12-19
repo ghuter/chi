@@ -12,6 +12,7 @@
 #include "gen.h"
 
 #define CODEADD(...) do { size_t sz = sprintf(hd, __VA_ARGS__); hd += sz; } while(0)
+#define PTRNIL -1
 #define TODO(message) \
     do { \
         fprintf(stderr, "TODO(%d): %s\n", __LINE__, message); \
@@ -24,13 +25,18 @@
 	fprintf(stderr, "\n"); \
 	} while (0)
 
-extern int ident2langtype[NLANGTYPE * 3];
+extern int ident2langtype[NLANGTYPE * 4];
+extern int langtype2ident[NLANGTYPE];
 extern int typeoffset;
+extern int typeend;
 
 extern FatArena ftast;
 extern FatArena ftident;
 extern FatArena ftimmed;
 extern FatArena ftlit;
+extern FatArena ftsym;
+
+extern Symbols typesym;
 
 char *hd = 0;
 
@@ -60,8 +66,8 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 		[I32]  = "quoi32",
 		[I64]  = "quoi64",
 		[I128] = "quoi128",
-		[F32]  = "quof32",
-		[F64]  = "quof64",
+		[F32]  = "divf32",
+		[F64]  = "divf64",
 	},
 	[OP_MOD] = {
 		[U8]   = "remu8",
@@ -114,8 +120,6 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 		[I32]  = "shli32",
 		[I64]  = "shli64",
 		[I128] = "shli128",
-		[F32]  = "shlf32",
-		[F64]  = "shlf64",
 	},
 	[OP_RSHIFT] = {
 		[U8]   = "shru8",
@@ -128,8 +132,6 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 		[I32]  = "shri32",
 		[I64]  = "shri64",
 		[I128] = "shri128",
-		[F32]  = "shrf32",
-		[F64]  = "shrf64",
 	},
 	[OP_LT] = {
 		[U8]   = "ltu8",
@@ -226,8 +228,6 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 		[I32]  = "andi32",
 		[I64]  = "andi64",
 		[I128] = "andi128",
-		[F32]  = "andf32",
-		[F64]  = "andf64",
 	},
 	[OP_BXOR] = {
 		[U8]   = "xoru8",
@@ -240,8 +240,6 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 		[I32]  = "xori32",
 		[I64]  = "xori64",
 		[I128] = "xori128",
-		[F32]  = "xorf32",
-		[F64]  = "xorf64",
 	},
 	[OP_BOR] = {
 		[U8]   = "oru8",
@@ -254,8 +252,6 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 		[I32]  = "ori32",
 		[I64]  = "ori64",
 		[I128] = "ori128",
-		[F32]  = "orf32",
-		[F64]  = "orf64",
 	},
 	[OP_LAND] = {
 		[U8]   = "&&",
@@ -318,69 +314,314 @@ static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 static const char* uop2str[UOP_NUM] = {
 	[UOP_SUB]    = "-",
 	[UOP_LNOT]   = "!",
-	[UOP_BNOT]   = "!",
+	[UOP_BNOT]   = "~",
 	[UOP_AT]     = "&",
 	[UOP_DEREF]  = "*",
 	[UOP_SIZEOF] = "sizeof",
 };
 
-static int getchildtype(intptr expr);
-static void genexpr(intptr expr);
-static void gentype(intptr type, int ptrlvl);
-static void genfunprot(StmtArray pubsym, intptr stmt, char *prefix, char *sig_name);
-static void genfun(StmtArray pubsym, intptr stmt, char *prefix, char *sig_name);
-static void genstruct(intptr stmt, char *prefix);
-static void genstmt(StmtArray pubsym, intptr stmt);
-static void genmod(StmtArray pubsym, Symbols modsym[NMODSYM]);
+// -------------------- Generation context
+
+typedef struct {
+	SModSign *sign;
+	SModImpl *impl;
+	SModSkel *skel;
+	const char *prefix;
+	Bool inmod;
+} GenCtx;
+
+static Symbols *g_mods = NULL;
+static Symbols *g_typesym = NULL;
+
+static void genexpr(intptr expr, GenCtx *ctx, Bool constinit);
+static void genstmt(intptr stmt, GenCtx *ctx, Bool constinit);
+static void gentype(intptr type, int ptrlvl, GenCtx *ctx);
+static void genfunprot(StmtArray *pubsym, intptr stmt);
+static void genfunbody(StmtArray *pubsym, intptr stmt, const char *prefix, SModSign *sign, GenCtx *ctx, Bool ismodule);
+static void genmodfunprot(intptr stmt, const char *prefix, SModSign *sign, GenCtx *ctx);
+static void genstructdef(SStruct *st, const char *prefix, GenCtx *ctx);
+static void genmod(StmtArray *pubsym);
+
+static const char *identstr(intptr ident)
+{
+	return (const char*) ftptr(&ftident, ident);
+}
 
 static int
-getchildtype(intptr expr)
+langtypeof(intptr type)
 {
-	UnknownExpr* ptr = (UnknownExpr*) ftptr(&ftast, expr);
-	int type = -1;
-
-#define TYPEOF(X) do{ \
-		X *e = (X*)ptr; \
-		type = ident2langtype[e->type - typeoffset]; \
-		} while(0)
-	switch (*ptr) {
-	case ECSTI:
-		return I64;
-	case ECSTF:
-		return F64;
-	case EUNOP: {
-		TYPEOF(EUnop);
-		break;
-	}
-	case ECALL: {
-		TYPEOF(ECall);
-		break;
-	}
-	case EACCESS: {
-		TYPEOF(EAccess);
-		break;
-	}
-	case ESUBSCR: {
-		TYPEOF(ESubscr);
-		break;
-	}
-	case EMEM: {
-		TYPEOF(Mem);
-		break;
-	}
-	default:
-		fprintf(stderr, "default hit with: %d\n", *ptr);
+	if (type == PTRNIL || type < typeoffset || type > typeend) {
 		return -1;
 	}
-#undef TYPEOF
+	return ident2langtype[type - typeoffset];
+}
 
-	return type;
+static Bool
+isgenericident(intptr type)
+{
+	if (type == PTRNIL) {
+		return 0;
+	}
+	const char *str = identstr(type);
+	return isupper((unsigned char)str[0]) && str[1] == '\0';
+}
+
+static SModSign*
+find_modsign(intptr ident)
+{
+	Symbol *sym = searchtopdcl(&g_mods[MODSIGN], ident);
+	if (sym == NULL) {
+		return NULL;
+	}
+	SModSign *sign = (SModSign*) ftptr(&ftast, sym->stmt);
+	if (sign->kind != SMODSIGN) {
+		return NULL;
+	}
+	return sign;
+}
+
+static SModSign*
+find_modulesign(intptr modname)
+{
+	Symbol *sym = searchtopdcl(&g_mods[MODIMPL], modname);
+	if (sym != NULL) {
+		SModImpl *impl = (SModImpl*) ftptr(&ftast, sym->stmt);
+		return find_modsign(impl->signature);
+	}
+
+	sym = searchtopdcl(&g_mods[MODDEF], modname);
+	if (sym != NULL) {
+		SModDef *def = (SModDef*) ftptr(&ftast, sym->stmt);
+		Symbol *skel = searchtopdcl(&g_mods[MODSKEL], def->skeleton);
+		if (skel == NULL) {
+			return NULL;
+		}
+		SModSkel *sk = (SModSkel*) ftptr(&ftast, skel->stmt);
+		return find_modsign(sk->signature);
+	}
+
+	return NULL;
+}
+
+static Bool
+sighasmodules(SModSign *sign)
+{
+	return sign != NULL && sign->signatures != PTRNIL;
+}
+
+static SStruct*
+find_sigstruct(SModSign *sign, intptr ident)
+{
+	if (sign == NULL) {
+		return NULL;
+	}
+	intptr *stmts = (intptr*) ftptr(&ftast, sign->stmts);
+	for (int i = 0; i < sign->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SSTRUCT) {
+			continue;
+		}
+		SStruct *st = (SStruct*) u;
+		if (st->ident == ident) {
+			return st;
+		}
+	}
+	return NULL;
+}
+
+static SModSign*
+struct_owner(intptr type, GenCtx *ctx)
+{
+	// Global structs are not prefixed.
+	if (g_typesym != NULL && searchtopdcl(g_typesym, type) != NULL) {
+		return NULL;
+	}
+	if (ctx != NULL && ctx->sign != NULL && find_sigstruct(ctx->sign, type) != NULL) {
+		return ctx->sign;
+	}
+	// Fallback for types flowing out of a module into top-level code.
+	Symbol *syms = (Symbol*) ftptr(&ftsym, g_mods[MODSIGN].array);
+	for (int i = 0; i < g_mods[MODSIGN].nsym; i++) {
+		SModSign *sign = (SModSign*) ftptr(&ftast, syms[i].stmt);
+		if (find_sigstruct(sign, type) != NULL) {
+			return sign;
+		}
+	}
+	return NULL;
+}
+
+static SSignature*
+find_modparam(SModSign *sign, intptr ident)
+{
+	if (!sighasmodules(sign)) {
+		return NULL;
+	}
+	SSignatures *sigs = (SSignatures*) ftptr(&ftast, sign->signatures);
+	SSignature *s = (SSignature*) ftptr(&ftast, sigs->signs);
+	for (int i = 0; i < sigs->nsign; i++) {
+		if (s[i].ident == ident) {
+			return s + i;
+		}
+	}
+	return NULL;
 }
 
 static void
-genexpr(intptr expr)
+gentype(intptr type, int ptrlvl, GenCtx *ctx)
 {
-	UnknownExpr* ptr = (UnknownExpr*) ftptr(&ftast, expr);
+	if (type == PTRNIL) {
+		CODEADD("void");
+	} else if (isgenericident(type)) {
+		CODEADD("void");
+	} else {
+		SModSign *owner = struct_owner(type, ctx);
+		if (owner != NULL) {
+			CODEADD("%s__%s", identstr(owner->ident), identstr(type));
+		} else {
+			CODEADD("%s", identstr(type));
+		}
+	}
+	while (ptrlvl-- > 0) {
+		CODEADD("*");
+	}
+}
+
+static void
+genstructname(intptr ident, GenCtx *ctx)
+{
+	SModSign *owner = struct_owner(ident, ctx);
+	if (owner != NULL) {
+		CODEADD("%s__%s", identstr(owner->ident), identstr(ident));
+	} else {
+		CODEADD("%s", identstr(ident));
+	}
+}
+
+static void
+genargs(intptr params, int nparam, GenCtx *ctx, Bool constinit)
+{
+	intptr *p = (intptr*) ftptr(&ftast, params);
+	for (int i = 0; i < nparam; i++) {
+		if (i != 0) {
+			CODEADD(", ");
+		}
+		genexpr(p[i], ctx, constinit);
+	}
+}
+
+static void
+genptr_operand(intptr expr, GenCtx *ctx, Bool constinit)
+{
+	UnknownExpr *e = (UnknownExpr*) ftptr(&ftast, expr);
+	if (*e == EACCESS) {
+		EAccess *ac = (EAccess*) e;
+		if (ac->ptrlvl > 0 && ac->type != PTRNIL) {
+			CODEADD("((");
+			gentype(ac->type, ac->ptrlvl, ctx);
+			CODEADD(")(");
+			genexpr(expr, ctx, constinit);
+			CODEADD("))");
+			return;
+		}
+	}
+	genexpr(expr, ctx, constinit);
+}
+
+static const char *cops[OP_NUM] = {
+	[OP_MUL]    = "*",
+	[OP_DIV]    = "/",
+	[OP_MOD]    = "%",
+	[OP_ADD]    = "+",
+	[OP_SUB]    = "-",
+	[OP_LSHIFT] = "<<",
+	[OP_RSHIFT] = ">>",
+	[OP_LT]     = "<",
+	[OP_GT]     = ">",
+	[OP_LE]     = "<=",
+	[OP_GE]     = ">=",
+	[OP_EQUAL]  = "==",
+	[OP_NEQUAL] = "!=",
+	[OP_BAND]   = "&",
+	[OP_BXOR]   = "^",
+	[OP_BOR]    = "|",
+	[OP_LAND]   = "&&",
+	[OP_LOR]    = "||",
+	[OP_BNOT]   = "~",
+	[OP_LNOT]   = "!",
+};
+
+static void
+genmodcall(intptr modname, intptr fnname, intptr params, int nparam, GenCtx *ctx, Bool constinit)
+{
+	SSignature *mp = ctx != NULL ? find_modparam(ctx->sign, modname) : NULL;
+	if (mp != NULL) {
+		SModSign *psign = find_modsign(mp->signature);
+		CODEADD("__M->%s->%s(", identstr(modname), identstr(fnname));
+		if (sighasmodules(psign)) {
+			CODEADD("__M->%s_Modules", identstr(modname));
+			if (nparam > 0) {
+				CODEADD(", ");
+			}
+		}
+		genargs(params, nparam, ctx, constinit);
+		CODEADD(")");
+		return;
+	}
+
+	SModSign *msign = find_modulesign(modname);
+	CODEADD("%s.%s(", identstr(modname), identstr(fnname));
+	if (sighasmodules(msign)) {
+		CODEADD("&%s_Modules", identstr(modname));
+		if (nparam > 0) {
+			CODEADD(", ");
+		}
+	}
+	genargs(params, nparam, ctx, constinit);
+	CODEADD(")");
+}
+
+static SSign*
+own_signature_fun(GenCtx *ctx, intptr ident)
+{
+	if (ctx == NULL || ctx->sign == NULL || ctx->prefix == NULL) {
+		return NULL;
+	}
+	intptr *stmts = (intptr*) ftptr(&ftast, ctx->sign->stmts);
+	for (int i = 0; i < ctx->sign->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SSIGN) {
+			continue;
+		}
+		SSign *fun = (SSign*) u;
+		if (fun->ident == ident) {
+			return fun;
+		}
+	}
+	return NULL;
+}
+
+static void
+genowncall(GenCtx *ctx, intptr fnname, intptr params, int nparam, Bool constinit)
+{
+	CODEADD("%s__%s(", ctx->prefix, identstr(fnname));
+	Bool first = 1;
+	if (sighasmodules(ctx->sign)) {
+		CODEADD("__M");
+		first = 0;
+	}
+	if (nparam > 0) {
+		if (!first) {
+			CODEADD(", ");
+		}
+		genargs(params, nparam, ctx, constinit);
+	}
+	CODEADD(")");
+}
+
+static void
+genexpr(intptr expr, GenCtx *ctx, Bool constinit)
+{
+	UnknownExpr *ptr = (UnknownExpr*) ftptr(&ftast, expr);
 
 	switch (*ptr) {
 	case ENONE:
@@ -397,240 +638,216 @@ genexpr(intptr expr)
 	}
 	case ECSTS: {
 		Csts *csts = (Csts*) ptr;
-		CODEADD("\"%s\"", (char*) ftptr(&ftlit, csts->addr));
+		CODEADD("((u8*)\"%s\")", (char*) ftptr(&ftlit, csts->addr));
 		break;
 	}
+	case ETRUE:
+		CODEADD("1");
+		break;
+	case EFALSE:
+		CODEADD("0");
+		break;
 	case EMEM: {
 		Mem *mem = (Mem*) ptr;
-		CODEADD("%s", (char*) ftptr(&ftident, mem->addr));
+		CODEADD("%s", identstr(mem->addr));
 		break;
 	}
 	case EBINOP: {
 		EBinop *binop = (EBinop*) ptr;
 		Op op = binop->op;
-		int type = ident2langtype[binop->type - typeoffset];
-		fprintf(stderr, "op: %d, binop->type: %d, type: %d, str: %s\n",
-		        op, binop->type, type, optype2inst[op][type]);
-		// bool type: we want the actual operand types
-		if (type == 0) {
-			type = getchildtype(binop->left);
-			if (type <= 0) {
-				type = getchildtype(binop->right);
+		int rtype = langtypeof(binop->type);
+		int otype = langtypeof(binop->optype);
+		Bool compare = (op >= OP_LT && op <= OP_NEQUAL);
+		Bool logical = (op == OP_LAND || op == OP_LOR);
+		Bool ptrarith = (!compare && !logical && binop->ptrlvl > 0);
+
+		if (constinit) {
+			if (compare || logical) {
+				CODEADD("((bool)((");
+				genptr_operand(binop->left, ctx, 1);
+				CODEADD(") %s (", cops[op]);
+				genptr_operand(binop->right, ctx, 1);
+				CODEADD(")))");
+			} else {
+				CODEADD("((");
+				gentype(binop->type, binop->ptrlvl, ctx);
+				CODEADD(")((");
+				genptr_operand(binop->left, ctx, 1);
+				CODEADD(") %s (", cops[op]);
+				genptr_operand(binop->right, ctx, 1);
+				CODEADD(")))");
 			}
-		}
-		if (type <= 0) {
-			ERR("Invalid type for binop");
-			assert(1 || "Invalid type for binop");
+			break;
 		}
 
-		if (binop->ptrlvl > 0) {
-			type = U64;
+		if (ptrarith) {
 			CODEADD("(");
-			gentype(binop->type, binop->ptrlvl);
+			genptr_operand(binop->left, ctx, 0);
+			CODEADD(" %s ", cops[op]);
+			genptr_operand(binop->right, ctx, 0);
 			CODEADD(")");
+			break;
 		}
 
-		fprintf(stderr, "op: %d, binop->type: %d, type: %d, str: %s\n",
-		        op, binop->type, type, optype2inst[op][type]);
+		if (logical || compare) {
+			if (binop->optrlvl > 0 || otype == BOOL) {
+				CODEADD("(");
+				genptr_operand(binop->left, ctx, 0);
+				CODEADD(" %s ", cops[op]);
+				genptr_operand(binop->right, ctx, 0);
+				CODEADD(")");
+				break;
+			}
+			if (otype < 0 || optype2inst[op][otype] == NULL) {
+				ERR("Invalid type for binop <%s>.", opstrs[op]);
+				break;
+			}
+			CODEADD("%s(", optype2inst[op][otype]);
+			genexpr(binop->left, ctx, 0);
+			CODEADD(", ");
+			genexpr(binop->right, ctx, 0);
+			CODEADD(")");
+			break;
+		}
 
-		CODEADD("%s(", optype2inst[op][type]);
-		genexpr(binop->left);
+		if (rtype < 0 || optype2inst[op][rtype] == NULL) {
+			ERR("Invalid type for binop <%s>.", opstrs[op]);
+			break;
+		}
+		CODEADD("%s(", optype2inst[op][rtype]);
+		genexpr(binop->left, ctx, 0);
 		CODEADD(", ");
-		genexpr(binop->right);
+		genexpr(binop->right, ctx, 0);
 		CODEADD(")");
 		break;
 	}
 	case EUNOP: {
 		EUnop *unop = (EUnop*) ptr;
-		CODEADD("%s(", uop2str[unop->op]);
-		genexpr(unop->expr);
-		CODEADD(")");
+		switch (unop->op) {
+		case UOP_AT:
+			CODEADD("&(");
+			genexpr(unop->expr, ctx, constinit);
+			CODEADD(")");
+			break;
+		case UOP_DEREF:
+			CODEADD("*((");
+			gentype(unop->type, unop->ptrlvl + 1, ctx);
+			CODEADD(")(");
+			genexpr(unop->expr, ctx, constinit);
+			CODEADD("))");
+			break;
+		case UOP_SIZEOF:
+			CODEADD("sizeof(");
+			genexpr(unop->expr, ctx, 0);
+			CODEADD(")");
+			break;
+		default:
+			CODEADD("%s(", uop2str[unop->op]);
+			genexpr(unop->expr, ctx, constinit);
+			CODEADD(")");
+			break;
+		}
 		break;
 	}
 	case ECALL: {
 		ECall *call = (ECall*) ptr;
-		UnknownExpr *ptrnext = (UnknownExpr*) ftptr(&ftast, call->expr);
-
-		if (*ptrnext == EACCESS) {
-			EAccess *ac = (EAccess*)ptrnext;
-			genexpr(ac->expr);
-			CODEADD("__%s", (char*) ftptr(&ftident, ac->ident));
-		} else {
-			genexpr(call->expr);
-		}
-
-		intptr *paramtab = (intptr*) ftptr(&ftast, call->params);
-		CODEADD("(");
-		for (int i = 0; i < call->nparam; i++) {
-			if (i != 0) {
-				CODEADD(", ");
+		UnknownExpr *callee = (UnknownExpr*) ftptr(&ftast, call->expr);
+		if (*callee == EMEM) {
+			Mem *mem = (Mem*) callee;
+			if (own_signature_fun(ctx, mem->addr) != NULL) {
+				genowncall(ctx, mem->addr, call->params, call->nparam, constinit);
+				break;
 			}
-			genexpr(paramtab[i]);
 		}
+		if (*callee == EACCESS) {
+			EAccess *ac = (EAccess*) callee;
+			UnknownExpr *base = (UnknownExpr*) ftptr(&ftast, ac->expr);
+			if (*base == EMEM) {
+				Mem *mem = (Mem*) base;
+				genmodcall(mem->addr, ac->ident, call->params, call->nparam, ctx, constinit);
+				break;
+			}
+		}
+		genexpr(call->expr, ctx, constinit);
+		CODEADD("(");
+		genargs(call->params, call->nparam, ctx, constinit);
 		CODEADD(")");
 		break;
 	}
 	case EACCESS: {
 		EAccess *ac = (EAccess*) ptr;
-		genexpr(ac->expr);
-		CODEADD(".%s", (char*) ftptr(&ftident, ac->ident));
+		CODEADD("(");
+		genexpr(ac->expr, ctx, constinit);
+		CODEADD(").%s", identstr(ac->ident));
 		break;
 	}
 	case ESUBSCR: {
 		ESubscr *sb = (ESubscr*) ptr;
-		genexpr(sb->expr);
-		CODEADD("[");
-		genexpr(sb->idxexpr);
+		CODEADD("((");
+		gentype(sb->type, sb->ptrlvl + 1, ctx);
+		CODEADD(")(");
+		genexpr(sb->expr, ctx, constinit);
+		CODEADD("))[");
+		genexpr(sb->idxexpr, ctx, constinit);
 		CODEADD("]");
 		break;
 	}
 	case ESTRUCT: {
 		EStruct *st = (EStruct*) ptr;
-		CODEADD("(struct %s) { ", (char*) ftptr(&ftident, st->ident));
-
+		CODEADD("(struct ");
+		genstructname(st->ident, ctx);
+		CODEADD(") { ");
 		EElem *elem = (EElem*) ftptr(&ftast, st->elems);
 		for (int i = 0; i < st->nelem; i++) {
 			if (i != 0) {
 				CODEADD(", ");
 			}
-			CODEADD(".%s = ", (char*) ftptr(&ftident, elem->ident));
-			genexpr(elem->expr);
+			CODEADD(".%s = ", identstr(elem->ident));
+			genexpr(elem->expr, ctx, constinit);
 			elem++;
 		}
-		CODEADD("}");
-		break;
-	}
-	case ETRUE: {
-		CODEADD("1");
-		break;
-	}
-	case EFALSE: {
-		CODEADD("0");
+		CODEADD(" }");
 		break;
 	}
 	case ECAST: {
 		ECast *c = (ECast*) ptr;
-		CODEADD("(");
-		gentype(c->type, c->ptrlvl);
-		CODEADD(")");
-		genexpr(c->expr);
+		CODEADD("((");
+		gentype(c->type, c->ptrlvl, ctx);
+		CODEADD(")(");
+		genexpr(c->expr, ctx, constinit);
+		CODEADD("))");
 		break;
 	}
 	default:
-		assert(1 || "Unreachable expr");
+		ERR("Unreachable expression: %s", exprstrs[*ptr]);
+		break;
 	}
 }
 
 static void
-gentype(intptr type, int ptrlvl)
+genstructdef(SStruct *st, const char *prefix, GenCtx *ctx)
 {
-	char *t = (char*)ftptr(&ftident, type);
-	// if type is not defined or generic, put "void" as type
-	t = (type == -1 || (isupper(t[0]) && t[1] == '\0')) ? "void" : t;
-	CODEADD("%s", t);
-	while (ptrlvl-- > 0) {
-		CODEADD("*");
-	}
-}
-
-static void
-genfunprot(StmtArray pubsym, intptr stmt, char *prefix, char *sig_name)
-{
-	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
-	if (stmt == -1) {
-		return;
-	}
-
-	if (*ptr != SFUN && *ptr != SSIGN)
-		return;
-
-	SFun *fun = (SFun*) ptr;
-	static const EStmt funkind[] = { SFUN, SNOP };
-	char *fun_ident = (char*)ftptr(&ftident, fun->ident);
-
-	if (!ispub(&pubsym, stmt, funkind) && strcmp(fun_ident, "main"))
-		CODEADD("static ");
-	gentype(fun->type, fun->ptrlvl);
-	CODEADD("\n");
-	if (prefix)
-		CODEADD("%s__", prefix);
-	CODEADD("%s(", fun_ident);
-
-	if (sig_name) {
-		CODEADD("%s__Modules __M", sig_name);
-		if (fun->nparam > 0)
-			CODEADD(", ");
-	}
-
-	SMember* members = (SMember*) ftptr(&ftast, fun->params);
-	for (int i = 0; i < fun->nparam; i++) {
-		if (i != 0) {
-			CODEADD(", ");
-		}
-		gentype(members->type, members->ptrlvl);
-		CODEADD(" ");
-		CODEADD("%s", (char*) ftptr(&ftident, members->ident));
-		members++;
-	}
-	CODEADD(");\n");
-}
-
-static void
-genfun(StmtArray pubsym, intptr stmt, char *prefix, char *sig_name)
-{
-	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
-	if (stmt == -1) {
-		return;
-	}
-
-	if (*ptr != SFUN)
-		return;
-
-	SFun *fun = (SFun*) ptr;
-	genfunprot(pubsym, stmt, prefix, sig_name);
-	hd -= 2; // remove ";\n" from generated prototype
-	CODEADD("\n{\n");
-	genstmt(pubsym, fun->stmt);
-	CODEADD("}\n");
-}
-
-static void
-genstruct(intptr stmt, char *prefix)
-{
-	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
-	if (stmt == -1) {
-		return;
-	}
-	if (*ptr != SSTRUCT)
-		return;
-	SStruct *s = (SStruct*) ptr;
-	char *ident = (char*) ftptr(&ftident, s->ident);
-
-	if (prefix) {
-		CODEADD("typedef struct %s__%s %s__%s;\n", prefix, ident, prefix, ident);
-		CODEADD("struct %s__%s {\n", prefix, ident);
+	if (prefix != NULL) {
+		CODEADD("struct %s__%s {\n", prefix, identstr(st->ident));
 	} else {
-		CODEADD("typedef struct %s %s;\n", ident, ident);
-		CODEADD("struct %s {\n", ident);
+		CODEADD("typedef struct %s %s;\n", identstr(st->ident), identstr(st->ident));
+		CODEADD("struct %s {\n", identstr(st->ident));
 	}
 
-	SMember* members = (SMember*) ftptr(&ftast, s->members);
-	for (int i = 0; i < s->nmember; i++) {
+	SMember *members = (SMember*) ftptr(&ftast, st->members);
+	for (int i = 0; i < st->nmember; i++) {
 		CODEADD("\t");
-		gentype(members->type, members->ptrlvl);
-		CODEADD(" ");
-		CODEADD("%s", (char*) ftptr(&ftident, members->ident));
-		CODEADD(";\n");
-		members++;
+		gentype(members[i].type, members[i].ptrlvl, ctx);
+		CODEADD(" %s;\n", identstr(members[i].ident));
 	}
 	CODEADD("};\n");
 }
 
 static void
-genstmt(StmtArray pubsym, intptr stmt)
+genstmt(intptr stmt, GenCtx *ctx, Bool constinit)
 {
 	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
-	if (stmt == -1) {
+	if (stmt == PTRNIL) {
 		return;
 	}
 
@@ -638,306 +855,569 @@ genstmt(StmtArray pubsym, intptr stmt)
 	case SNOP:
 		break;
 	case SSTRUCT: {
-		genstruct(stmt, 0);
+		genstructdef((SStruct*) ptr, NULL, ctx);
 		break;
 	}
 	case SDECL: {
 		SDecl *decl = (SDecl*) ptr;
-		if (decl->type == -1) {
+		if (decl->type == PTRNIL) {
 			ERR("Missing type information.");
+			break;
 		}
-		gentype(decl->type, decl->ptrlvl);
-		CODEADD(" %s = ", (char*) ftptr(&ftident, decl->ident));
-		genexpr(decl->expr);
+		gentype(decl->type, decl->ptrlvl, ctx);
+		CODEADD(" %s = ", identstr(decl->ident));
+		genexpr(decl->expr, ctx, constinit);
 		CODEADD(";\n");
 		break;
 	}
 	case SFUN: {
-		genfun(pubsym, stmt, 0, 0);
+		static StmtArray nopub = {0};
+		genfunbody(&nopub, stmt, NULL, NULL, ctx, 0);
 		break;
 	}
 	case SRETURN: {
 		SReturn *ret = (SReturn*) ptr;
-		CODEADD("return ");
-		genexpr(ret->expr);
-		CODEADD(";\n");
+		if (ret->expr == PTRNIL) {
+			CODEADD("return;\n");
+		} else {
+			CODEADD("return ");
+			genexpr(ret->expr, ctx, 0);
+			CODEADD(";\n");
+		}
 		break;
 	}
 	case SASSIGN: {
 		SAssign *assign = (SAssign*) ptr;
-		CODEADD("%s = ", (char*) ftptr(&ftident, assign->ident));
-		genexpr(assign->expr);
+		CODEADD("%s = ", identstr(assign->ident));
+		genexpr(assign->expr, ctx, 0);
 		CODEADD(";\n");
 		break;
 	}
 	case SEXPRASSIGN: {
 		SExprAssign *assign = (SExprAssign*) ptr;
-		genexpr(assign->left);
+		genexpr(assign->left, ctx, 0);
 		CODEADD(" = ");
-		genexpr(assign->right);
+		genexpr(assign->right, ctx, 0);
 		CODEADD(";\n");
 		break;
 	}
 	case SIF: {
 		SIf *_if = (SIf*) ptr;
 		CODEADD("if (");
-		genexpr(_if->cond);
+		genexpr(_if->cond, ctx, 0);
 		CODEADD(") {\n");
-		genstmt(pubsym, _if->ifstmt);
+		genstmt(_if->ifstmt, ctx, 0);
 
-		if (_if->elsestmt > 0) {
+		if (_if->elsestmt != PTRNIL) {
 			CODEADD("} else {\n");
-			genstmt(pubsym, _if->elsestmt);
+			genstmt(_if->elsestmt, ctx, 0);
 		}
 		CODEADD("}\n");
 		break;
 	}
 	case SSEQ: {
 		SSeq *seq = (SSeq*) ptr;
-		genstmt(pubsym, seq->stmt);
-		// kinda not needed, but makes sure there is a semicolon..
-		/* CODEADD(";\n"); */
-		genstmt(pubsym, seq->nxt);
+		genstmt(seq->stmt, ctx, 0);
+		genstmt(seq->nxt, ctx, 0);
 		break;
 	}
 	case SFOR: {
 		SFor *_for = (SFor*) ptr;
 		CODEADD("for (\n");
-		genstmt(pubsym, _for->stmt1);
-		genexpr(_for->expr);
+		genstmt(_for->stmt1, ctx, 0);
+		genexpr(_for->expr, ctx, 0);
 		CODEADD(";\n");
-		genstmt(pubsym, _for->stmt2);
-		hd -= 2; // remove ";\n"
+		char *start2 = hd;
+		genstmt(_for->stmt2, ctx, 0);
+		if (hd - start2 >= 2 && hd[-2] == ';') {
+			hd -= 2;
+		}
 		CODEADD("\n) {\n");
-		genstmt(pubsym, _for->forstmt);
+		genstmt(_for->forstmt, ctx, 0);
 		CODEADD("}\n");
 		break;
 	}
 	case SCALL: {
 		SCall *call = (SCall*) ptr;
-		CODEADD("%s(", (char*) ftptr(&ftident, call->ident));
-
-		intptr *paramtab = (intptr*) ftptr(&ftast, call->params);
-		for (int i = 0; i < call->nparam; i++) {
-			if (i != 0) {
-				CODEADD(", ");
-			}
-			genexpr(paramtab[i]);
+		if (own_signature_fun(ctx, call->ident) != NULL) {
+			genowncall(ctx, call->ident, call->params, call->nparam, 0);
+			CODEADD(";\n");
+			break;
 		}
+		CODEADD("%s(", identstr(call->ident));
+		genargs(call->params, call->nparam, ctx, 0);
 		CODEADD(");\n");
+		break;
+	}
+	case SACCESSMOD: {
+		SAccessMod *access = (SAccessMod*) ptr;
+		SCall *call = (SCall*) ftptr(&ftast, access->stmt);
+		genmodcall(access->mod, call->ident, call->params, call->nparam, ctx, 0);
+		CODEADD(";\n");
 		break;
 	}
 	case SSIGN: {
 		SSign *sig = (SSign*) ptr;
-
-		gentype(sig->type, sig->ptrlvl);
-		CODEADD(" %s(", (char*)ftptr(&ftident, sig->ident));
-
-		SMember* members = (SMember*) ftptr(&ftast, sig->params);
+		gentype(sig->type, sig->ptrlvl, ctx);
+		CODEADD(" %s(", identstr(sig->ident));
+		SMember *members = (SMember*) ftptr(&ftast, sig->params);
 		for (int i = 0; i < sig->nparam; i++) {
 			if (i != 0) {
 				CODEADD(", ");
 			}
-			gentype(members->type, members->ptrlvl);
-			CODEADD(" ");
-			CODEADD("%s", (char*) ftptr(&ftident, members->ident));
-			members++;
+			gentype(members[i].type, members[i].ptrlvl, ctx);
+			CODEADD(" %s", identstr(members[i].ident));
 		}
 		CODEADD(");\n");
 		break;
 	}
-	case SIMPORT: {
-		/* TODO("imports"); */
-		// SImport *import = (SImport*) ptr;
-		// fprintf(fd, "%s(%s)", stmtstrs[*ptr], (char*) ftptr(&ftident, import->ident));
+	case SIMPORT:
+		// Imports are not implemented yet.
 		break;
-	}
-	case SACCESSMOD: {
-		SAccessMod *access = (SAccessMod*)ptr;
-		CODEADD("%s__", (char*)ftptr(&ftident, access->mod));
-		genstmt(pubsym, access->stmt);
-		break;
-	}
 	default:
-		ERR(" Unreachable statement in genstmt: %s", stmtstrs[*ptr]);
-		assert(1 || "Unreachable stmt");
+		ERR("Unreachable statement in genstmt: %s", stmtstrs[*ptr]);
+		break;
 	}
 }
 
 static void
-genmod(StmtArray pubsym, Symbols modsym[NMODSYM])
+genfunprot(StmtArray *pubsym, intptr stmt)
 {
-	Symbols *syms = 0;
-	Symbol *sym = 0;
-	intptr *stmt = 0;
+	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
+	if (stmt == PTRNIL || (*ptr != SFUN && *ptr != SSIGN)) {
+		return;
+	}
+
+	SFun *fun = (SFun*) ptr;
+	static const EStmt funkind[] = { SFUN, SNOP };
+	const char *fun_ident = identstr(fun->ident);
+	Bool ismain = (strcmp(fun_ident, "main") == 0);
+
+	// Prototypes without a body are external declarations. Public and main
+	// functions also have external linkage.
+	if (*ptr == SFUN && !ispub(pubsym, fun->ident, funkind) && !ismain) {
+		CODEADD("static ");
+	}
+
+	gentype(fun->type, fun->ptrlvl, NULL);
+	CODEADD("\n%s(", fun_ident);
+
+	if (fun->nparam == 0) {
+		CODEADD("void");
+	} else {
+		SMember *members = (SMember*) ftptr(&ftast, fun->params);
+		for (int i = 0; i < fun->nparam; i++) {
+			if (i != 0) {
+				CODEADD(", ");
+			}
+			gentype(members[i].type, members[i].ptrlvl, NULL);
+			CODEADD(" %s", identstr(members[i].ident));
+		}
+	}
+	CODEADD(");\n");
+}
+
+static void
+genfunbody(StmtArray *pubsym, intptr stmt, const char *prefix, SModSign *sign, GenCtx *ctx, Bool ismodule)
+{
+	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
+	if (stmt == PTRNIL || *ptr != SFUN) {
+		return;
+	}
+
+	SFun *fun = (SFun*) ptr;
+	const char *fun_ident = identstr(fun->ident);
+	Bool ismain = (strcmp(fun_ident, "main") == 0);
+
+	if (ismodule) {
+		CODEADD("static ");
+	} else {
+		static const EStmt funkind[] = { SFUN, SNOP };
+		if (!ismain && !ispub(pubsym, fun->ident, funkind)) {
+			CODEADD("static ");
+		}
+	}
+
+	gentype(fun->type, fun->ptrlvl, ctx);
+	CODEADD("\n");
+	if (prefix != NULL) {
+		CODEADD("%s__", prefix);
+	}
+	CODEADD("%s(", fun_ident);
+
+	Bool first = 1;
+	if (ismodule && sighasmodules(sign)) {
+		CODEADD("%s__Modules *__M", identstr(sign->ident));
+		first = 0;
+	}
+
+	if (fun->nparam > 0) {
+		SMember *members = (SMember*) ftptr(&ftast, fun->params);
+		for (int i = 0; i < fun->nparam; i++) {
+			if (!first) {
+				CODEADD(", ");
+			}
+			first = 0;
+			gentype(members[i].type, members[i].ptrlvl, ctx);
+			CODEADD(" %s", identstr(members[i].ident));
+		}
+	}
+	if (first) {
+		CODEADD("void");
+	}
+	CODEADD(")\n{\n");
+	genstmt(fun->stmt, ctx, 0);
+	CODEADD("}\n");
+}
+
+static void
+genmodfunprot(intptr stmt, const char *prefix, SModSign *sign, GenCtx *ctx)
+{
+	UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
+	if (stmt == PTRNIL || *ptr != SFUN) {
+		return;
+	}
+	SFun *fun = (SFun*) ptr;
+
+	CODEADD("static ");
+	gentype(fun->type, fun->ptrlvl, ctx);
+	CODEADD("\n%s__%s(", prefix, identstr(fun->ident));
+
+	Bool first = 1;
+	if (sighasmodules(sign)) {
+		CODEADD("%s__Modules *__M", identstr(sign->ident));
+		first = 0;
+	}
+	if (fun->nparam > 0) {
+		SMember *members = (SMember*) ftptr(&ftast, fun->params);
+		for (int i = 0; i < fun->nparam; i++) {
+			if (!first) {
+				CODEADD(", ");
+			}
+			first = 0;
+			gentype(members[i].type, members[i].ptrlvl, ctx);
+			CODEADD(" %s", identstr(members[i].ident));
+		}
+	}
+	if (first) {
+		CODEADD("void");
+	}
+	CODEADD(");\n");
+}
+
+static void
+genbundle(intptr modident, SModSign *sign, intptr modules)
+{
+	if (!sighasmodules(sign)) {
+		return;
+	}
+
+	SSignatures *params = (SSignatures*) ftptr(&ftast, sign->signatures);
+	SSignature *p = (SSignature*) ftptr(&ftast, params->signs);
+	SSignature *m = NULL;
+	if (modules != PTRNIL) {
+		SSignatures *ms = (SSignatures*) ftptr(&ftast, modules);
+		m = (SSignature*) ftptr(&ftast, ms->signs);
+	}
+
+	CODEADD("%s__Modules %s_Modules = {\n", identstr(sign->ident), identstr(modident));
+	for (int i = 0; i < params->nsign; i++) {
+		const char *pname = identstr(p[i].ident);
+		const char *mname = (m != NULL && i < params->nsign) ? identstr(m[i].signature) : NULL;
+		if (mname == NULL) {
+			continue;
+		}
+		CODEADD("\t.%s = &%s,\n", pname, mname);
+
+		SModSign *psign = find_modsign(p[i].signature);
+		if (sighasmodules(psign)) {
+			CODEADD("\t.%s_Modules = &%s_Modules,\n", pname, mname);
+		}
+	}
+	CODEADD("};\n");
+}
+
+static void
+genimpl(SModImpl *impl, SModSign *sign)
+{
+	if (impl->kind == SDECLMODIMPL) {
+		return;
+	}
+	const char *impl_name = identstr(impl->ident);
+	const char *sign_name = identstr(sign->ident);
+	GenCtx ctx = { .sign = sign, .impl = impl, .skel = NULL, .prefix = impl_name, .inmod = sighasmodules(sign) };
+
+	CODEADD("// implementation: %s\n", impl_name);
+	intptr *stmts = (intptr*) ftptr(&ftast, impl->stmts);
+	for (int i = 0; i < impl->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SFUN) {
+			continue;
+		}
+		genmodfunprot(stmts[i], impl_name, sign, &ctx);
+	}
+	if (impl->nstmt > 0) {
+		CODEADD("\n");
+	}
+	for (int i = 0; i < impl->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SFUN) {
+			continue;
+		}
+		genfunbody(NULL, stmts[i], impl_name, sign, &ctx, 1);
+	}
+	CODEADD("\n");
+
+	Bool hasgen = (sign->generics != PTRNIL);
+	CODEADD("%s %s = (%s) {\n", sign_name, impl_name, sign_name);
+	for (int i = 0; i < impl->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SFUN) {
+			continue;
+		}
+		SFun *fun = (SFun*) u;
+		const char *fn = identstr(fun->ident);
+		if (hasgen) {
+			CODEADD("\t.%s = (%s_fn)%s__%s,\n", fn, fn, impl_name, fn);
+		} else {
+			CODEADD("\t.%s = %s__%s,\n", fn, impl_name, fn);
+		}
+	}
+	CODEADD("};\n");
+	genbundle(impl->ident, sign, impl->modules);
+	CODEADD("\n");
+}
+
+static void
+genskel(SModSkel *skel, SModSign *sign)
+{
+	if (skel->kind == SDECLMODSKEL) {
+		return;
+	}
+	const char *skel_name = identstr(skel->ident);
+	GenCtx ctx = { .sign = sign, .impl = NULL, .skel = skel, .prefix = skel_name, .inmod = sighasmodules(sign) };
+
+	CODEADD("// skeleton: %s\n", skel_name);
+	intptr *stmts = (intptr*) ftptr(&ftast, skel->stmts);
+	for (int i = 0; i < skel->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SFUN) {
+			continue;
+		}
+		genmodfunprot(stmts[i], skel_name, sign, &ctx);
+	}
+	if (skel->nstmt > 0) {
+		CODEADD("\n");
+	}
+	for (int i = 0; i < skel->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SFUN) {
+			continue;
+		}
+		genfunbody(NULL, stmts[i], skel_name, sign, &ctx, 1);
+	}
+	CODEADD("\n");
+}
+
+static void
+gendef(SModDef *def, SModSkel *skel, SModSign *sign)
+{
+	const char *def_name = identstr(def->ident);
+	const char *skel_name = identstr(skel->ident);
+	const char *sign_name = identstr(sign->ident);
+
+	CODEADD("// definition: %s\n", def_name);
+	CODEADD("%s %s = (%s) {\n", sign_name, def_name, sign_name);
+	intptr *stmts = (intptr*) ftptr(&ftast, skel->stmts);
+	for (int i = 0; i < skel->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SFUN) {
+			continue;
+		}
+		SFun *fun = (SFun*) u;
+		const char *fn = identstr(fun->ident);
+		CODEADD("\t.%s = %s__%s,\n", fn, skel_name, fn);
+	}
+	CODEADD("};\n");
+	genbundle(def->ident, sign, def->modules);
+	CODEADD("\n");
+}
+
+static void
+genmod(StmtArray *pubsym)
+{
+	(void) pubsym;
+	Symbols *sig = &g_mods[MODSIGN];
 
 	CODEADD("// --- SIGNATURES\n");
-	syms = &modsym[MODSIGN];
-	sym = (Symbol*) ftptr(&ftsym, syms->array);
-	for (int i = 0; i < syms->nsym; i++) {
+
+	// Forward declarations.
+	Symbol *sym = (Symbol*) ftptr(&ftsym, sig->array);
+	for (int i = 0; i < sig->nsym; i++) {
 		SModSign *s = (SModSign*) ftptr(&ftast, sym[i].stmt);
-		char *sig_name = (char*)ftptr(&ftident, s->ident);
+		const char *sn = identstr(s->ident);
+		CODEADD("typedef struct %s %s;\n", sn, sn);
+		if (sighasmodules(s)) {
+			CODEADD("typedef struct %s__Modules %s__Modules;\n", sn, sn);
+		}
+		intptr *stmts = (intptr*) ftptr(&ftast, s->stmts);
+		for (int j = 0; j < s->nstmt; j++) {
+			UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[j]);
+			if (*u != SSTRUCT) {
+				continue;
+			}
+			SStruct *st = (SStruct*) u;
+			CODEADD("typedef struct %s__%s %s__%s;\n", sn, identstr(st->ident), sn, identstr(st->ident));
+		}
+	}
+	CODEADD("\n");
+
+	for (int i = 0; i < sig->nsym; i++) {
+		SModSign *s = (SModSign*) ftptr(&ftast, sym[i].stmt);
+		const char *sn = identstr(s->ident);
+		GenCtx ctx = { .sign = s, .impl = NULL, .skel = NULL, .inmod = sighasmodules(s) };
+		intptr *stmts = (intptr*) ftptr(&ftast, s->stmts);
+
+		CODEADD("// signature: %s\n", sn);
 
 		CODEADD("// signature's data types first\n");
-		stmt = (intptr*)ftptr(&ftast, s->stmts);
 		for (int j = 0; j < s->nstmt; j++) {
-			UnknownStmt *ptr = (UnknownStmt*)ftptr(&ftast, stmt[j]);
-			if (*ptr != SSTRUCT)
+			UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[j]);
+			if (*u != SSTRUCT) {
 				continue;
-			genstruct(stmt[j], sig_name);
+			}
+			genstructdef((SStruct*) u, sn, &ctx);
 		}
 		CODEADD("\n");
 
-		CODEADD("// signature's arg table\n");
-		if (s->signatures != -1) {
-			CODEADD("typedef struct {\n");
-			SSignatures *sigs = (SSignatures*)ftptr(&ftast, s->signatures);
-			SSignature *sig = (SSignature*)ftptr(&ftast, sigs->signs);
-			for (int j = 0; j < sigs->nsign; j++) {
-				char *sig_ident = (char*)ftptr(&ftident, sig[j].signature);
-				char *param_ident = (char*)ftptr(&ftident, sig[j].ident);
-				CODEADD("\t%s %s;\n", sig_ident, param_ident);
+		if (sighasmodules(s)) {
+			CODEADD("// signature's modules\n");
+			CODEADD("struct %s__Modules {\n", sn);
+			SSignatures *params = (SSignatures*) ftptr(&ftast, s->signatures);
+			SSignature *p = (SSignature*) ftptr(&ftast, params->signs);
+			for (int j = 0; j < params->nsign; j++) {
+				CODEADD("\t%s *%s;\n", identstr(p[j].signature), identstr(p[j].ident));
+				SModSign *psign = find_modsign(p[j].signature);
+				if (sighasmodules(psign)) {
+					CODEADD("\t%s__Modules *%s_Modules;\n", identstr(p[j].signature), identstr(p[j].ident));
+				}
 			}
-			CODEADD("} %s__Modules;\n", sig_name);
-		} else {
-			CODEADD("typedef %s__Modules void;\n", sig_name);
+			CODEADD("};\n\n");
 		}
-		CODEADD("\n");
 
 		CODEADD("// signature's function pointers\n");
-		stmt = (intptr*)ftptr(&ftast, s->stmts);
 		for (int j = 0; j < s->nstmt; j++) {
-			UnknownStmt *ptr = (UnknownStmt*)ftptr(&ftast, stmt[j]);
-			if (*ptr != SSIGN)
+			UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[j]);
+			if (*u != SSIGN) {
 				continue;
-			SFun *fun = (SFun*)ptr;
+			}
+			SFun *fun = (SFun*) u;
+			const char *fn = identstr(fun->ident);
+			Bool first = 1;
 
 			CODEADD("typedef ");
-			gentype(fun->type, fun->ptrlvl);
-			CODEADD(" (*%s_fn)", (char*)ftptr(&ftident, fun->ident));
-
-			CODEADD("(");
-			CODEADD("%s__Modules __M", sig_name);
-			if (fun->nparam > 0)
-				CODEADD(", ");
-			SMember* members = (SMember*)ftptr(&ftast, fun->params);
-			for (int i = 0; i < fun->nparam; i++) {
-				if (i != 0) {
-					CODEADD(", ");
+			gentype(fun->type, fun->ptrlvl, &ctx);
+			CODEADD(" (*%s_fn)(", fn);
+			if (sighasmodules(s)) {
+				CODEADD("%s__Modules *__M", sn);
+				first = 0;
+			}
+			if (fun->nparam > 0) {
+				SMember *members = (SMember*) ftptr(&ftast, fun->params);
+				for (int k = 0; k < fun->nparam; k++) {
+					if (!first) {
+						CODEADD(", ");
+					}
+					first = 0;
+					gentype(members[k].type, members[k].ptrlvl, &ctx);
+					CODEADD(" %s", identstr(members[k].ident));
 				}
-				gentype(members->type, members->ptrlvl);
-				CODEADD(" ");
-				CODEADD("%s", (char*)ftptr(&ftident, members->ident));
-				members++;
+			}
+			if (first) {
+				CODEADD("void");
 			}
 			CODEADD(");\n");
 		}
 		CODEADD("\n");
 
 		CODEADD("// signature's vtable\n");
-		CODEADD("typedef struct {\n");
-		stmt = (intptr*)ftptr(&ftast, s->stmts);
+		CODEADD("struct %s {\n", sn);
 		for (int j = 0; j < s->nstmt; j++) {
-			UnknownStmt *ptr = (UnknownStmt*)ftptr(&ftast, stmt[j]);
-			if (*ptr != SSIGN)
+			UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[j]);
+			if (*u != SSIGN) {
 				continue;
-			SFun *fun = (SFun*)ptr;
-			char *fn_ident = (char*)ftptr(&ftident, fun->ident);
-			CODEADD("\t%s_fn %s;\n", fn_ident, fn_ident);
+			}
+			SFun *fun = (SFun*) u;
+			const char *fn = identstr(fun->ident);
+			CODEADD("\t%s_fn %s;\n", fn, fn);
 		}
-		CODEADD("} %s;\n", (char*)ftptr(&ftident, s->ident));
-		CODEADD("\n");
+		CODEADD("};\n\n");
+	}
+
+	CODEADD("// --- MODULE DECLARATIONS\n");
+	Symbols *impls = &g_mods[MODIMPL];
+	Symbol *implsym = (Symbol*) ftptr(&ftsym, impls->array);
+	for (int i = 0; i < impls->nsym; i++) {
+		SModImpl *impl = (SModImpl*) ftptr(&ftast, implsym[i].stmt);
+		SModSign *sign = find_modsign(impl->signature);
+		if (sign == NULL) {
+			continue;
+		}
+		CODEADD("extern %s %s;\n", identstr(sign->ident), identstr(impl->ident));
+		if (sighasmodules(sign)) {
+			CODEADD("extern %s__Modules %s_Modules;\n", identstr(sign->ident), identstr(impl->ident));
+		}
+	}
+	Symbols *defs = &g_mods[MODDEF];
+	Symbol *defsym = (Symbol*) ftptr(&ftsym, defs->array);
+	for (int i = 0; i < defs->nsym; i++) {
+		SModDef *def = (SModDef*) ftptr(&ftast, defsym[i].stmt);
+		SModSign *sign = find_modulesign(def->ident);
+		if (sign == NULL) {
+			continue;
+		}
+		CODEADD("extern %s %s;\n", identstr(sign->ident), identstr(def->ident));
+		if (sighasmodules(sign)) {
+			CODEADD("extern %s__Modules %s_Modules;\n", identstr(sign->ident), identstr(def->ident));
+		}
 	}
 	CODEADD("\n");
 
 	CODEADD("// --- IMPLEMENTATIONS\n");
-	syms = &modsym[MODIMPL];
-	sym = (Symbol*) ftptr(&ftsym, syms->array);
-	for (int i = 0; i < syms->nsym; i++) {
-		SModImpl *s = (SModImpl*) ftptr(&ftast, sym[i].stmt);
-		char *impl_name = (char*)ftptr(&ftident, s->ident);
-		char *sig_name = (char*)ftptr(&ftident, s->signature);
-
-		CODEADD("// implementation's arg table\n");
-		if (s->modules != -1) {
-			CODEADD("typedef struct {\n");
-			SSignatures *sigs = (SSignatures*)ftptr(&ftast, s->modules);
-			SSignature *sig = (SSignature*)ftptr(&ftast, sigs->signs);
-			for (int j = 0; j < sigs->nsign; j++) {
-				char *sig_ident = (char*)ftptr(&ftident, sig[j].signature);
-				char *param_ident = (char*)ftptr(&ftident, sig[j].ident);
-				CODEADD("\t%s %s;\n", sig_ident, param_ident);
-			}
-			CODEADD("} %s__Modules;\n", sig_name);
-		} else {
-			CODEADD("typedef %s__Modules void;\n", sig_name);
-		}
-		CODEADD("\n");
-
-		CODEADD("// implementation's functions\n");
-		stmt = (intptr*)ftptr(&ftast, s->stmts);
-		for (int j = 0; j < s->nstmt; j++) {
-			UnknownStmt *ptr = (UnknownStmt*)ftptr(&ftast, stmt[j]);
-			// has to be a function
-			if (*ptr != SFUN)
-				continue;
-			genfun(pubsym, stmt[j], impl_name, sig_name);
-		}
-		CODEADD("\n");
-
-		CODEADD("// implementation's function table\n");
-		CODEADD("%s %s = (%s) {\n", sig_name, impl_name, sig_name);
-		stmt = (intptr*)ftptr(&ftast, s->stmts);
-		for (int j = 0; j < s->nstmt; j++) {
-			UnknownStmt *ptr = (UnknownStmt*)ftptr(&ftast, stmt[j]);
-			// has to be a function
-			if (*ptr != SFUN)
-				continue;
-			SFun *fun = (SFun*)ptr;
-			char *fn_ident = (char*)ftptr(&ftident, fun->ident);
-			CODEADD("\t.%s = %s__%s;\n", fn_ident, impl_name, fn_ident);
-		}
-		CODEADD("};\n");
-		CODEADD("\n");
-	}
-	CODEADD("\n");
-
-	CODEADD("// --- SKELETONS\n");
-	syms = &modsym[MODSKEL];
-	sym = (Symbol*) ftptr(&ftsym, syms->array);
-	for (int i = 0; i < syms->nsym; i++) {
-		SModSkel *s = (SModSkel*) ftptr(&ftast, sym[i].stmt);
-		char *skel_name = (char*)ftptr(&ftident, s->ident);
-
-		CODEADD("// skeleton's functions\n");
-		stmt = (intptr*)ftptr(&ftast, s->stmts);
-		for (int j = 0; j < s->nstmt; j++) {
-			UnknownStmt *ptr = (UnknownStmt*)ftptr(&ftast, stmt[j]);
-			// has to be a function
-			if (*ptr != SFUN)
-				continue;
-			genfun(pubsym, stmt[j], skel_name, "FancyName");
-		}
-	}
-	CODEADD("\n");
-
-	CODEADD("// --- DEFINITIONS\n");
-	syms = &modsym[MODDEF];
-	sym = (Symbol*) ftptr(&ftsym, syms->array);
-	for (int i = 0; i < syms->nsym; i++) {
-		SModDef *s = (SModDef*)ftptr(&ftast, sym[i].stmt);
-		/* char *impl_name = (char*)ftptr(&ftident, s->ident); */
-		char *skel_name = (char*)ftptr(&ftident, s->skeleton);
-
-		Symbol *sy = searchtopdcl(modsym + MODSKEL, s->skeleton);
-		if (sy == NULL) {
+	for (int i = 0; i < impls->nsym; i++) {
+		SModImpl *impl = (SModImpl*) ftptr(&ftast, implsym[i].stmt);
+		SModSign *sign = find_modsign(impl->signature);
+		if (sign == NULL) {
 			continue;
 		}
-		SModSkel *skel = (SModSkel*)ftptr(&ftast, sy->stmt);
-		char *sig_name = (char*)ftptr(&ftident, skel->signature);
+		genimpl(impl, sign);
+	}
 
-		CODEADD("%s__Modules %s = {\n", sig_name, skel_name);
-		CODEADD("};");
+	CODEADD("// --- SKELETONS\n");
+	Symbols *skels = &g_mods[MODSKEL];
+	Symbol *skelsym = (Symbol*) ftptr(&ftsym, skels->array);
+	for (int i = 0; i < skels->nsym; i++) {
+		SModSkel *skel = (SModSkel*) ftptr(&ftast, skelsym[i].stmt);
+		SModSign *sign = find_modsign(skel->signature);
+		if (sign == NULL) {
+			continue;
+		}
+		genskel(skel, sign);
+	}
+
+	CODEADD("// --- DEFINITIONS\n");
+	for (int i = 0; i < defs->nsym; i++) {
+		SModDef *def = (SModDef*) ftptr(&ftast, defsym[i].stmt);
+		Symbol *skelsym2 = searchtopdcl(&g_mods[MODSKEL], def->skeleton);
+		if (skelsym2 == NULL) {
+			continue;
+		}
+		SModSkel *skel = (SModSkel*) ftptr(&ftast, skelsym2->stmt);
+		SModSign *sign = find_modsign(skel->signature);
+		if (sign == NULL) {
+			continue;
+		}
+		gendef(def, skel, sign);
 	}
 	CODEADD("\n");
 }
@@ -946,28 +1426,32 @@ size_t
 gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols funsym, Symbols modsym[NMODSYM], StmtArray pubsym)
 {
 	hd = code;
+	g_mods = modsym;
+	g_typesym = &typesym;
 
-#if 1
 	FILE *fp = 0;
 	size_t fsz = 0;
 	fp = fopen("lib/c0.h", "r");
 	if (!fp) {
-		ERR(" Cannot open file: lib/c0.h");
-		assert(1 || "Failed to open file 'lib/c0.h'");
+		ERR("Cannot open file: lib/c0.h");
+		return 0;
 	}
 	fseek(fp, 0, SEEK_END);
 	fsz = ftell(fp);
 	rewind(fp);
-	assert(fread(hd, 1, fsz, fp));
+	if (fread(hd, 1, fsz, fp) != fsz) {
+		ERR("Cannot read file: lib/c0.h");
+		fclose(fp);
+		return 0;
+	}
 	hd += fsz;
 	fclose(fp);
 	CODEADD("\n");
-#endif
 
 	CODEADD("// --- TYPES\n");
 	Symbol *sym = (Symbol*) ftptr(&ftsym, typesym.array);
 	for (int i = 0; i < typesym.nsym; i++) {
-		genstmt(pubsym, sym[i].stmt);
+		genstmt(sym[i].stmt, NULL, 0);
 		CODEADD("\n");
 	}
 	CODEADD("\n");
@@ -975,32 +1459,26 @@ gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols f
 	CODEADD("// --- CONSTANTS\n");
 	Symbol *symd = (Symbol*) ftptr(&ftsym, identsym.array);
 	for (int i = 0; i < identsym.nsym; i++) {
-		genstmt(pubsym, symd[i].stmt);
+		genstmt(symd[i].stmt, NULL, 1);
 	}
 	CODEADD("\n");
 
 	CODEADD("// --- FUNCTION PROTOTYPES\n");
-	Symbol *sig = (Symbol*) ftptr(&ftsym, signatures.array);
+	Symbol *symf = (Symbol*) ftptr(&ftsym, signatures.array);
 	for (int i = 0; i < signatures.nsym; i++) {
-		intptr stmt = sig[i].stmt;
-		UnknownStmt *ptr = (UnknownStmt*) ftptr(&ftast, stmt);
-		if (stmt == -1 || *ptr != SSIGN) {
-			continue;
-		}
-		genfunprot(pubsym, stmt, 0, 0);
+		genfunprot(&pubsym, symf[i].stmt);
 	}
 	CODEADD("\n");
 
-	genmod(pubsym, modsym);
+	genmod(&pubsym);
 	CODEADD("\n");
 
 	CODEADD("// --- FUNCTIONS\n");
-	Symbol *symf = (Symbol*) ftptr(&ftsym, funsym.array);
+	Symbol *funs = (Symbol*) ftptr(&ftsym, funsym.array);
 	for (int i = 0; i < funsym.nsym; i++) {
-		genstmt(pubsym, symf[i].stmt);
+		genfunbody(&pubsym, funs[i].stmt, NULL, NULL, NULL, 0);
 		CODEADD("\n");
 	}
 
 	return hd - code;
 }
-

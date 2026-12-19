@@ -6,8 +6,7 @@
 #define FORCE_INLINE __attribute__((always_inline)) inline
 
 typedef signed char i8;
-typedef char u8;
-/* typedef unsigned char u8; */
+typedef unsigned char u8;
 typedef signed short i16;
 typedef unsigned short u16;
 typedef signed int i32;
@@ -95,6 +94,15 @@ addi64(i64 lhs, i64 rhs)
 	return (i64)s;
 }
 
+FORCE_INLINE i128
+addi128(i128 lhs, i128 rhs)
+{
+	const u128 a = lhs;
+	const u128 b = rhs;
+	const u128 s = a + b;
+	return (i128)s;
+}
+
 
 /* --- Subtraction --- */
 
@@ -140,7 +148,7 @@ subi64(i64 lhs, i64 rhs)
 	return (i64)s;
 }
 
-FORCE_INLINE i64
+FORCE_INLINE i128
 subi128(i128 lhs, i128 rhs)
 {
 	const u128 a = lhs;
@@ -153,7 +161,8 @@ subi128(i128 lhs, i128 rhs)
 /* --- Multiplication --- */
 
 FORCE_INLINE u8 mulu8(u8 a, u8 b) { return a * b; }
-FORCE_INLINE u16 mulu16(u16 a, u16 b) { return a * b; }
+/* u16 operands promote to int; multiply in u32 to avoid signed-int overflow. */
+FORCE_INLINE u16 mulu16(u16 a, u16 b) { return (u16)((u32)a * (u32)b); }
 FORCE_INLINE u32 mulu32(u32 a, u32 b) { return a * b; }
 FORCE_INLINE u64 mulu64(u64 a, u64 b) { return a * b; }
 FORCE_INLINE u128 mulu128(u128 a, u128 b) { return a * b; }
@@ -172,7 +181,7 @@ muli16(i16 lhs, i16 rhs)
 {
 	const u16 a = lhs;
 	const u16 b = rhs;
-	const u16 s = a * b;
+	const u16 s = (u16)((u32)a * (u32)b);
 	return (i16)s;
 }
 
@@ -212,49 +221,47 @@ FORCE_INLINE u32 quou32(u32 a, u32 b) { return a / b; }
 FORCE_INLINE u64 quou64(u64 a, u64 b) { return a / b; }
 FORCE_INLINE u128 quou128(u128 a, u128 b) { return a / b; }
 
+/* Signed quotient truncates toward zero; rhs == -1 handles the minimum
+ * value without signed-overflow UB. */
+
 FORCE_INLINE i8
 quoi8(i8 lhs, i8 rhs)
 {
-	const u8 a = lhs;
-	const u8 b = rhs;
-	const u8 s = a / b;
-	return (i8)s;
+	if (rhs == -1)
+		return (i8)(0 - (u8)lhs);
+	return (i8)(lhs / rhs);
 }
 
 FORCE_INLINE i16
 quoi16(i16 lhs, i16 rhs)
 {
-	const u16 a = lhs;
-	const u16 b = rhs;
-	const u16 s = a / b;
-	return (i16)s;
+	if (rhs == -1)
+		return (i16)(0 - (u16)lhs);
+	return (i16)(lhs / rhs);
 }
 
 FORCE_INLINE i32
 quoi32(i32 lhs, i32 rhs)
 {
-	const u32 a = lhs;
-	const u32 b = rhs;
-	const u32 s = a / b;
-	return (i32)s;
+	if (rhs == -1)
+		return (i32)(0u - (u32)lhs);
+	return lhs / rhs;
 }
 
 FORCE_INLINE i64
 quoi64(i64 lhs, i64 rhs)
 {
-	const u64 a = lhs;
-	const u64 b = rhs;
-	const u64 s = a / b;
-	return (i64)s;
+	if (rhs == -1)
+		return (i64)(0ULL - (u64)lhs);
+	return lhs / rhs;
 }
 
 FORCE_INLINE i128
 quoi128(i128 lhs, i128 rhs)
 {
-	const u128 a = lhs;
-	const u128 b = rhs;
-	const u128 s = a / b;
-	return (i128)s;
+	if (rhs == -1)
+		return (i128)((u128)0 - (u128)lhs);
+	return lhs / rhs;
 }
 
 
@@ -266,56 +273,55 @@ FORCE_INLINE u32 remu32(u32 a, u32 b) { return a % b; }
 FORCE_INLINE u64 remu64(u64 a, u64 b) { return a % b; }
 FORCE_INLINE u128 remu128(u128 a, u128 b) { return a % b; }
 
+/* Signed remainder follows the sign of the dividend; rhs == -1 yields 0
+ * without signed-overflow UB on the minimum value. */
+
 FORCE_INLINE i8
 remi8(i8 lhs, i8 rhs)
 {
-	const u8 a = lhs;
-	const u8 b = rhs;
-	const u8 s = a % b;
-	return (i8)s;
+	if (rhs == -1)
+		return 0;
+	return (i8)(lhs % rhs);
 }
 
 FORCE_INLINE i16
 remi16(i16 lhs, i16 rhs)
 {
-	const u16 a = lhs;
-	const u16 b = rhs;
-	const u16 s = a % b;
-	return (i16)s;
+	if (rhs == -1)
+		return 0;
+	return (i16)(lhs % rhs);
 }
 
 FORCE_INLINE i32
 remi32(i32 lhs, i32 rhs)
 {
-	const u32 a = lhs;
-	const u32 b = rhs;
-	const u32 s = a % b;
-	return (i32)s;
+	if (rhs == -1)
+		return 0;
+	return lhs % rhs;
 }
 
 FORCE_INLINE i64
 remi64(i64 lhs, i64 rhs)
 {
-	const u64 a = lhs;
-	const u64 b = rhs;
-	const u64 s = a % b;
-	return (i64)s;
+	if (rhs == -1)
+		return 0;
+	return lhs % rhs;
 }
 
 FORCE_INLINE i128
 remi128(i128 lhs, i128 rhs)
 {
-	const u128 a = lhs;
-	const u128 b = rhs;
-	const u128 s = a % b;
-	return (i128)s;
+	if (rhs == -1)
+		return 0;
+	return lhs % rhs;
 }
 
 
 /* --- Left shift --- */
 
-FORCE_INLINE u8 shlu8(u8 a, u8 b) { return a << b; }
-FORCE_INLINE u16 shlu16(u16 a, u16 b) { return a << b; }
+/* Promote 8/16-bit left shifts to u32; operands promote to int otherwise. */
+FORCE_INLINE u8 shlu8(u8 a, u8 b) { return (u8)((u32)a << b); }
+FORCE_INLINE u16 shlu16(u16 a, u16 b) { return (u16)((u32)a << b); }
 FORCE_INLINE u32 shlu32(u32 a, u32 b) { return a << b; }
 FORCE_INLINE u64 shlu64(u64 a, u64 b) { return a << b; }
 FORCE_INLINE u128 shlu128(u128 a, u128 b) { return a << b; }
@@ -325,7 +331,7 @@ shli8(i8 lhs, i8 rhs)
 {
 	const u8 a = lhs;
 	const u8 b = rhs;
-	const u8 s = a << b;
+	const u8 s = (u8)((u32)a << b);
 	return (i8)s;
 }
 
@@ -334,7 +340,7 @@ shli16(i16 lhs, i16 rhs)
 {
 	const u16 a = lhs;
 	const u16 b = rhs;
-	const u16 s = a << b;
+	const u16 s = (u16)((u32)a << b);
 	return (i16)s;
 }
 
@@ -374,65 +380,53 @@ FORCE_INLINE u32 shru32(u32 a, u32 b) { return a >> b; }
 FORCE_INLINE u64 shru64(u64 a, u64 b) { return a >> b; }
 FORCE_INLINE u128 shru128(u128 a, u128 b) { return a >> b; }
 
+/* Signed right shift is arithmetic; C leaves right-shifting a negative
+ * signed value implementation-defined. */
+
 FORCE_INLINE i8
 shri8(i8 lhs, i8 rhs)
 {
-	const u8 a = lhs;
-	const u8 b = rhs;
-	const u8 s = a >> b;
-	return (i8)s;
+	return (i8)(lhs >> rhs);
 }
 
 FORCE_INLINE i16
 shri16(i16 lhs, i16 rhs)
 {
-	const u16 a = lhs;
-	const u16 b = rhs;
-	const u16 s = a >> b;
-	return (i16)s;
+	return (i16)(lhs >> rhs);
 }
 
 FORCE_INLINE i32
 shri32(i32 lhs, i32 rhs)
 {
-	const u32 a = lhs;
-	const u32 b = rhs;
-	const u32 s = a >> b;
-	return (i32)s;
+	return lhs >> rhs;
 }
 
 FORCE_INLINE i64
 shri64(i64 lhs, i64 rhs)
 {
-	const u64 a = lhs;
-	const u64 b = rhs;
-	const u64 s = a >> b;
-	return (i64)s;
+	return lhs >> rhs;
 }
 
 FORCE_INLINE i128
 shri128(i128 lhs, i128 rhs)
 {
-	const u128 a = lhs;
-	const u128 b = rhs;
-	const u128 s = a >> b;
-	return (i128)s;
+	return lhs >> rhs;
 }
 
 /* --- Bitwise and --- */
 
-FORCE_INLINE u8 andu8(u8 a, u8 b) { return a && b; }
-FORCE_INLINE u16 andu16(u16 a, u16 b) { return a && b; }
-FORCE_INLINE u32 andu32(u32 a, u32 b) { return a && b; }
-FORCE_INLINE u64 andu64(u64 a, u64 b) { return a && b; }
-FORCE_INLINE u128 andu128(u128 a, u128 b) { return a && b; }
+FORCE_INLINE u8 andu8(u8 a, u8 b) { return a & b; }
+FORCE_INLINE u16 andu16(u16 a, u16 b) { return a & b; }
+FORCE_INLINE u32 andu32(u32 a, u32 b) { return a & b; }
+FORCE_INLINE u64 andu64(u64 a, u64 b) { return a & b; }
+FORCE_INLINE u128 andu128(u128 a, u128 b) { return a & b; }
 
 FORCE_INLINE i8
 andi8(i8 lhs, i8 rhs)
 {
 	const u8 a = lhs;
 	const u8 b = rhs;
-	const u8 s = a && b;
+	const u8 s = a & b;
 	return (i8)s;
 }
 
@@ -441,7 +435,7 @@ andi16(i16 lhs, i16 rhs)
 {
 	const u16 a = lhs;
 	const u16 b = rhs;
-	const u16 s = a && b;
+	const u16 s = a & b;
 	return (i16)s;
 }
 
@@ -450,7 +444,7 @@ andi32(i32 lhs, i32 rhs)
 {
 	const u32 a = lhs;
 	const u32 b = rhs;
-	const u32 s = a && b;
+	const u32 s = a & b;
 	return (i32)s;
 }
 
@@ -459,7 +453,7 @@ andi64(i64 lhs, i64 rhs)
 {
 	const u64 a = lhs;
 	const u64 b = rhs;
-	const u64 s = a && b;
+	const u64 s = a & b;
 	return (i64)s;
 }
 
@@ -468,7 +462,7 @@ andi128(i128 lhs, i128 rhs)
 {
 	const u128 a = lhs;
 	const u128 b = rhs;
-	const u128 s = a && b;
+	const u128 s = a & b;
 	return (i128)s;
 }
 
@@ -754,28 +748,31 @@ FORCE_INLINE bool gteqf64(f64 a, f64 b) { return a >= b; }
 // --- FUNCTION PROTOTYPES
 
 // --- SIGNATURES
+typedef struct Stringer Stringer;
+
+// signature: Stringer
 // signature's data types first
 
-// signature's arg table
-typedef Stringer__Modules void;
-
 // signature's function pointers
-typedef u8* (*string_fn)(Stringer__Modules __M);
+typedef u8* (*string_fn)(void);
 
 // signature's vtable
-typedef struct {
+struct Stringer {
 	string_fn string;
-} Stringer;
+};
 
+// --- MODULE DECLARATIONS
 
 // --- IMPLEMENTATIONS
-
 // --- SKELETONS
-// skeleton's functions
+// skeleton: SStringer
 static u8*
-SStringer__string(FancyName__Modules __M)
+SStringer__string(void);
+
+static u8*
+SStringer__string(void)
 {
-return "hello";
+return ((u8*)"hello");
 }
 
 // --- DEFINITIONS

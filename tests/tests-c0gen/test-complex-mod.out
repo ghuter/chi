@@ -6,8 +6,7 @@
 #define FORCE_INLINE __attribute__((always_inline)) inline
 
 typedef signed char i8;
-typedef char u8;
-/* typedef unsigned char u8; */
+typedef unsigned char u8;
 typedef signed short i16;
 typedef unsigned short u16;
 typedef signed int i32;
@@ -95,6 +94,15 @@ addi64(i64 lhs, i64 rhs)
 	return (i64)s;
 }
 
+FORCE_INLINE i128
+addi128(i128 lhs, i128 rhs)
+{
+	const u128 a = lhs;
+	const u128 b = rhs;
+	const u128 s = a + b;
+	return (i128)s;
+}
+
 
 /* --- Subtraction --- */
 
@@ -140,7 +148,7 @@ subi64(i64 lhs, i64 rhs)
 	return (i64)s;
 }
 
-FORCE_INLINE i64
+FORCE_INLINE i128
 subi128(i128 lhs, i128 rhs)
 {
 	const u128 a = lhs;
@@ -153,7 +161,8 @@ subi128(i128 lhs, i128 rhs)
 /* --- Multiplication --- */
 
 FORCE_INLINE u8 mulu8(u8 a, u8 b) { return a * b; }
-FORCE_INLINE u16 mulu16(u16 a, u16 b) { return a * b; }
+/* u16 operands promote to int; multiply in u32 to avoid signed-int overflow. */
+FORCE_INLINE u16 mulu16(u16 a, u16 b) { return (u16)((u32)a * (u32)b); }
 FORCE_INLINE u32 mulu32(u32 a, u32 b) { return a * b; }
 FORCE_INLINE u64 mulu64(u64 a, u64 b) { return a * b; }
 FORCE_INLINE u128 mulu128(u128 a, u128 b) { return a * b; }
@@ -172,7 +181,7 @@ muli16(i16 lhs, i16 rhs)
 {
 	const u16 a = lhs;
 	const u16 b = rhs;
-	const u16 s = a * b;
+	const u16 s = (u16)((u32)a * (u32)b);
 	return (i16)s;
 }
 
@@ -212,49 +221,47 @@ FORCE_INLINE u32 quou32(u32 a, u32 b) { return a / b; }
 FORCE_INLINE u64 quou64(u64 a, u64 b) { return a / b; }
 FORCE_INLINE u128 quou128(u128 a, u128 b) { return a / b; }
 
+/* Signed quotient truncates toward zero; rhs == -1 handles the minimum
+ * value without signed-overflow UB. */
+
 FORCE_INLINE i8
 quoi8(i8 lhs, i8 rhs)
 {
-	const u8 a = lhs;
-	const u8 b = rhs;
-	const u8 s = a / b;
-	return (i8)s;
+	if (rhs == -1)
+		return (i8)(0 - (u8)lhs);
+	return (i8)(lhs / rhs);
 }
 
 FORCE_INLINE i16
 quoi16(i16 lhs, i16 rhs)
 {
-	const u16 a = lhs;
-	const u16 b = rhs;
-	const u16 s = a / b;
-	return (i16)s;
+	if (rhs == -1)
+		return (i16)(0 - (u16)lhs);
+	return (i16)(lhs / rhs);
 }
 
 FORCE_INLINE i32
 quoi32(i32 lhs, i32 rhs)
 {
-	const u32 a = lhs;
-	const u32 b = rhs;
-	const u32 s = a / b;
-	return (i32)s;
+	if (rhs == -1)
+		return (i32)(0u - (u32)lhs);
+	return lhs / rhs;
 }
 
 FORCE_INLINE i64
 quoi64(i64 lhs, i64 rhs)
 {
-	const u64 a = lhs;
-	const u64 b = rhs;
-	const u64 s = a / b;
-	return (i64)s;
+	if (rhs == -1)
+		return (i64)(0ULL - (u64)lhs);
+	return lhs / rhs;
 }
 
 FORCE_INLINE i128
 quoi128(i128 lhs, i128 rhs)
 {
-	const u128 a = lhs;
-	const u128 b = rhs;
-	const u128 s = a / b;
-	return (i128)s;
+	if (rhs == -1)
+		return (i128)((u128)0 - (u128)lhs);
+	return lhs / rhs;
 }
 
 
@@ -266,56 +273,55 @@ FORCE_INLINE u32 remu32(u32 a, u32 b) { return a % b; }
 FORCE_INLINE u64 remu64(u64 a, u64 b) { return a % b; }
 FORCE_INLINE u128 remu128(u128 a, u128 b) { return a % b; }
 
+/* Signed remainder follows the sign of the dividend; rhs == -1 yields 0
+ * without signed-overflow UB on the minimum value. */
+
 FORCE_INLINE i8
 remi8(i8 lhs, i8 rhs)
 {
-	const u8 a = lhs;
-	const u8 b = rhs;
-	const u8 s = a % b;
-	return (i8)s;
+	if (rhs == -1)
+		return 0;
+	return (i8)(lhs % rhs);
 }
 
 FORCE_INLINE i16
 remi16(i16 lhs, i16 rhs)
 {
-	const u16 a = lhs;
-	const u16 b = rhs;
-	const u16 s = a % b;
-	return (i16)s;
+	if (rhs == -1)
+		return 0;
+	return (i16)(lhs % rhs);
 }
 
 FORCE_INLINE i32
 remi32(i32 lhs, i32 rhs)
 {
-	const u32 a = lhs;
-	const u32 b = rhs;
-	const u32 s = a % b;
-	return (i32)s;
+	if (rhs == -1)
+		return 0;
+	return lhs % rhs;
 }
 
 FORCE_INLINE i64
 remi64(i64 lhs, i64 rhs)
 {
-	const u64 a = lhs;
-	const u64 b = rhs;
-	const u64 s = a % b;
-	return (i64)s;
+	if (rhs == -1)
+		return 0;
+	return lhs % rhs;
 }
 
 FORCE_INLINE i128
 remi128(i128 lhs, i128 rhs)
 {
-	const u128 a = lhs;
-	const u128 b = rhs;
-	const u128 s = a % b;
-	return (i128)s;
+	if (rhs == -1)
+		return 0;
+	return lhs % rhs;
 }
 
 
 /* --- Left shift --- */
 
-FORCE_INLINE u8 shlu8(u8 a, u8 b) { return a << b; }
-FORCE_INLINE u16 shlu16(u16 a, u16 b) { return a << b; }
+/* Promote 8/16-bit left shifts to u32; operands promote to int otherwise. */
+FORCE_INLINE u8 shlu8(u8 a, u8 b) { return (u8)((u32)a << b); }
+FORCE_INLINE u16 shlu16(u16 a, u16 b) { return (u16)((u32)a << b); }
 FORCE_INLINE u32 shlu32(u32 a, u32 b) { return a << b; }
 FORCE_INLINE u64 shlu64(u64 a, u64 b) { return a << b; }
 FORCE_INLINE u128 shlu128(u128 a, u128 b) { return a << b; }
@@ -325,7 +331,7 @@ shli8(i8 lhs, i8 rhs)
 {
 	const u8 a = lhs;
 	const u8 b = rhs;
-	const u8 s = a << b;
+	const u8 s = (u8)((u32)a << b);
 	return (i8)s;
 }
 
@@ -334,7 +340,7 @@ shli16(i16 lhs, i16 rhs)
 {
 	const u16 a = lhs;
 	const u16 b = rhs;
-	const u16 s = a << b;
+	const u16 s = (u16)((u32)a << b);
 	return (i16)s;
 }
 
@@ -374,65 +380,53 @@ FORCE_INLINE u32 shru32(u32 a, u32 b) { return a >> b; }
 FORCE_INLINE u64 shru64(u64 a, u64 b) { return a >> b; }
 FORCE_INLINE u128 shru128(u128 a, u128 b) { return a >> b; }
 
+/* Signed right shift is arithmetic; C leaves right-shifting a negative
+ * signed value implementation-defined. */
+
 FORCE_INLINE i8
 shri8(i8 lhs, i8 rhs)
 {
-	const u8 a = lhs;
-	const u8 b = rhs;
-	const u8 s = a >> b;
-	return (i8)s;
+	return (i8)(lhs >> rhs);
 }
 
 FORCE_INLINE i16
 shri16(i16 lhs, i16 rhs)
 {
-	const u16 a = lhs;
-	const u16 b = rhs;
-	const u16 s = a >> b;
-	return (i16)s;
+	return (i16)(lhs >> rhs);
 }
 
 FORCE_INLINE i32
 shri32(i32 lhs, i32 rhs)
 {
-	const u32 a = lhs;
-	const u32 b = rhs;
-	const u32 s = a >> b;
-	return (i32)s;
+	return lhs >> rhs;
 }
 
 FORCE_INLINE i64
 shri64(i64 lhs, i64 rhs)
 {
-	const u64 a = lhs;
-	const u64 b = rhs;
-	const u64 s = a >> b;
-	return (i64)s;
+	return lhs >> rhs;
 }
 
 FORCE_INLINE i128
 shri128(i128 lhs, i128 rhs)
 {
-	const u128 a = lhs;
-	const u128 b = rhs;
-	const u128 s = a >> b;
-	return (i128)s;
+	return lhs >> rhs;
 }
 
 /* --- Bitwise and --- */
 
-FORCE_INLINE u8 andu8(u8 a, u8 b) { return a && b; }
-FORCE_INLINE u16 andu16(u16 a, u16 b) { return a && b; }
-FORCE_INLINE u32 andu32(u32 a, u32 b) { return a && b; }
-FORCE_INLINE u64 andu64(u64 a, u64 b) { return a && b; }
-FORCE_INLINE u128 andu128(u128 a, u128 b) { return a && b; }
+FORCE_INLINE u8 andu8(u8 a, u8 b) { return a & b; }
+FORCE_INLINE u16 andu16(u16 a, u16 b) { return a & b; }
+FORCE_INLINE u32 andu32(u32 a, u32 b) { return a & b; }
+FORCE_INLINE u64 andu64(u64 a, u64 b) { return a & b; }
+FORCE_INLINE u128 andu128(u128 a, u128 b) { return a & b; }
 
 FORCE_INLINE i8
 andi8(i8 lhs, i8 rhs)
 {
 	const u8 a = lhs;
 	const u8 b = rhs;
-	const u8 s = a && b;
+	const u8 s = a & b;
 	return (i8)s;
 }
 
@@ -441,7 +435,7 @@ andi16(i16 lhs, i16 rhs)
 {
 	const u16 a = lhs;
 	const u16 b = rhs;
-	const u16 s = a && b;
+	const u16 s = a & b;
 	return (i16)s;
 }
 
@@ -450,7 +444,7 @@ andi32(i32 lhs, i32 rhs)
 {
 	const u32 a = lhs;
 	const u32 b = rhs;
-	const u32 s = a && b;
+	const u32 s = a & b;
 	return (i32)s;
 }
 
@@ -459,7 +453,7 @@ andi64(i64 lhs, i64 rhs)
 {
 	const u64 a = lhs;
 	const u64 b = rhs;
-	const u64 s = a && b;
+	const u64 s = a & b;
 	return (i64)s;
 }
 
@@ -468,7 +462,7 @@ andi128(i128 lhs, i128 rhs)
 {
 	const u128 a = lhs;
 	const u128 b = rhs;
-	const u128 s = a && b;
+	const u128 s = a & b;
 	return (i128)s;
 }
 
@@ -752,138 +746,162 @@ FORCE_INLINE bool gteqf64(f64 a, f64 b) { return a >= b; }
 // --- CONSTANTS
 
 // --- FUNCTION PROTOTYPES
+static i32
+f(void);
 
 // --- SIGNATURES
-// signature's data types first
+typedef struct Hasher Hasher;
 typedef struct Hasher__AStruct Hasher__AStruct;
+typedef struct HashMap HashMap;
+typedef struct HashMap__Modules HashMap__Modules;
+typedef struct HashMap__Node HashMap__Node;
+typedef struct HashMap__Map HashMap__Map;
+
+// signature: Hasher
+// signature's data types first
 struct Hasher__AStruct {
 	void* x;
 };
 
-// signature's arg table
-typedef Hasher__Modules void;
-
 // signature's function pointers
-typedef i32 (*hash_fn)(Hasher__Modules __M, void* v);
+typedef i32 (*hash_fn)(void* v);
 
 // signature's vtable
-typedef struct {
+struct Hasher {
 	hash_fn hash;
-} Hasher;
+};
 
+// signature: HashMap
 // signature's data types first
-typedef struct HashMap__Node HashMap__Node;
 struct HashMap__Node {
 	void* key;
 	void* value;
 };
-typedef struct HashMap__Map HashMap__Map;
 struct HashMap__Map {
-	Node* nodes;
+	HashMap__Node* nodes;
 	u32 nnode;
 };
 
-// signature's arg table
-typedef struct {
-	Hasher H;
-} HashMap__Modules;
-
-// signature's function pointers
-typedef bool (*insert_fn)(HashMap__Modules __M, Map map, void* key, void* value);
-typedef void* (*get_fn)(HashMap__Modules __M, Map map, void* key);
-
-// signature's vtable
-typedef struct {
-	insert_fn insert;
-	get_fn get;
-} HashMap;
-
-
-// --- IMPLEMENTATIONS
-// implementation's arg table
-typedef Hasher__Modules void;
-
-// implementation's functions
-static i32
-HasherI32__hash(Hasher__Modules __M, i32* v)
-{
-i32 i = 10;
-AStruct a = (struct AStruct) { .x = &(i)};
-return *(a.x);
-}
-
-// implementation's function table
-Hasher HasherI32 = (Hasher) {
-	.hash = HasherI32__hash;
+// signature's modules
+struct HashMap__Modules {
+	Hasher *H;
 };
 
-// implementation's arg table
-typedef Hasher__Modules void;
+// signature's function pointers
+typedef bool (*insert_fn)(HashMap__Modules *__M, HashMap__Map map, void* key, void* value);
+typedef void* (*get_fn)(HashMap__Modules *__M, HashMap__Map map, void* key);
 
-// implementation's functions
+// signature's vtable
+struct HashMap {
+	insert_fn insert;
+	get_fn get;
+};
+
+// --- MODULE DECLARATIONS
+extern Hasher HasherI32;
+extern Hasher HasherI8;
+extern HashMap MachinChose;
+extern HashMap__Modules MachinChose_Modules;
+extern HashMap I32Map;
+extern HashMap__Modules I32Map_Modules;
+
+// --- IMPLEMENTATIONS
+// implementation: HasherI32
 static i32
-HasherI8__hash(Hasher__Modules __M, i8* v)
+HasherI32__hash(i32* v);
+
+static i32
+HasherI32__hash(i32* v)
+{
+i32 i = 10;
+Hasher__AStruct a = (struct Hasher__AStruct) { .x = &(i) };
+return *((i32*)((a).x));
+}
+
+Hasher HasherI32 = (Hasher) {
+	.hash = (hash_fn)HasherI32__hash,
+};
+
+// implementation: HasherI8
+static i32
+HasherI8__hash(i8* v);
+
+static i32
+HasherI8__hash(i8* v)
 {
 return 0;
 }
 
-// implementation's function table
 Hasher HasherI8 = (Hasher) {
-	.hash = HasherI8__hash;
+	.hash = (hash_fn)HasherI8__hash,
 };
 
-// implementation's arg table
-typedef struct {
-	HasherI32 H;
-} HashMap__Modules;
-
-// implementation's functions
+// implementation: MachinChose
 static bool
-MachinChose__insert(HashMap__Modules __M, Map map, i32* key, i32* value)
+MachinChose__insert(HashMap__Modules *__M, HashMap__Map map, i32* key, i32* value);
+static i32*
+MachinChose__get(HashMap__Modules *__M, HashMap__Map map, i32* key);
+
+static bool
+MachinChose__insert(HashMap__Modules *__M, HashMap__Map map, i32* key, i32* value)
 {
 return 1;
 }
 static i32*
-MachinChose__get(HashMap__Modules __M, Map map, i32* key)
+MachinChose__get(HashMap__Modules *__M, HashMap__Map map, i32* key)
 {
 i32 x = 10;
 return &(x);
 }
 
-// implementation's function table
 HashMap MachinChose = (HashMap) {
-	.insert = MachinChose__insert;
-	.get = MachinChose__get;
+	.insert = (insert_fn)MachinChose__insert,
+	.get = (get_fn)MachinChose__get,
+};
+HashMap__Modules MachinChose_Modules = {
+	.H = &HasherI32,
 };
 
-
 // --- SKELETONS
-// skeleton's functions
+// skeleton: SHashMap
 static bool
-SHashMap__insert(FancyName__Modules __M, Map map, void* key, void* value)
+SHashMap__insert(HashMap__Modules *__M, HashMap__Map map, void* key, void* value);
+static void*
+SHashMap__get(HashMap__Modules *__M, HashMap__Map map, void* key);
+
+static bool
+SHashMap__insert(HashMap__Modules *__M, HashMap__Map map, void* key, void* value)
 {
 return 1;
 }
 static void*
-SHashMap__get(FancyName__Modules __M, Map map, void* key)
+SHashMap__get(HashMap__Modules *__M, HashMap__Map map, void* key)
 {
-Node* nodes = map.nodes;
-Node n = *(nodes);
-H__hash(key);
-i32 x = H__hash(key);
-return n.value;
+HashMap__Node* nodes = (map).nodes;
+HashMap__Node n = *((HashMap__Node*)(nodes));
+__M->H->hash(key);
+i32 x = __M->H->hash(key);
+return (n).value;
 }
 
 // --- DEFINITIONS
-HashMap__Modules SHashMap = {
+// definition: I32Map
+HashMap I32Map = (HashMap) {
+	.insert = SHashMap__insert,
+	.get = SHashMap__get,
 };
+HashMap__Modules I32Map_Modules = {
+	.H = &HasherI32,
+};
+
+
 
 // --- FUNCTIONS
 static i32
-f()
+f(void)
 {
 i32 x = 10;
-HasherI32__hash(&(x));
-return HasherI32__hash(&(x));
+HasherI32.hash(&(x));
+return HasherI32.hash(&(x));
 }
 

@@ -1402,6 +1402,81 @@ analyzestmtmodcall(AnalyzeCtx *ctx, SAccessMod *a, int nsym)
 	return analyzesignparams(ctx, call->params, call->nparam, a->mod, fun, convtab, nconv, nsym);
 }
 
+static SSign*
+searchsignfun(SModSign *sign, intptr ident)
+{
+	if (sign == NULL) {
+		return NULL;
+	}
+	intptr *stmts = (intptr*) ftptr(&ftast, sign->stmts);
+	for (int i = 0; i < sign->nstmt; i++) {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, stmts[i]);
+		if (*u != SSIGN) {
+			continue;
+		}
+		SSign *fun = (SSign*) u;
+		if (fun->ident == ident) {
+			return fun;
+		}
+	}
+	return NULL;
+}
+
+// Analyze a call to a function of the current module's signature. Module
+// bodies can call their own functions directly (including recursively).
+static Bool
+analyzesignaturecall(AnalyzeCtx *ctx, SSign *fun, intptr callparams, int ncallparam, intptr ident, intptr *type, int *ptrlvl, int nsym)
+{
+	intptr convtab = PTRNIL;
+	int nconv = 0;
+	Bool isimpl = (ctx != NULL && ctx->impl != NULL);
+	if (isimpl) {
+		convtab = ctx->impl->convtab;
+		nconv = ctx->impl->nconv;
+	}
+
+	intptr realtype = fun->type;
+	if (isimpl) {
+		getrealtype(fun->type, convtab, nconv, realtype);
+	}
+	if (type != NULL) {
+		*type = realtype;
+	}
+	if (ptrlvl != NULL) {
+		*ptrlvl = fun->ptrlvl;
+	}
+
+	if (fun->nparam != ncallparam) {
+		ERR("The number of param (%d) in the function call of <%s> doesn't match with the signature (%d).", ncallparam, identstr(ident), fun->nparam);
+		return 0;
+	}
+
+	intptr *exprs = (intptr*) ftptr(&ftast, callparams);
+	SMember *params = (SMember*) ftptr(&ftast, fun->params);
+	for (int i = 0; i < ncallparam; i++) {
+		intptr want = params[i].type;
+		if (isimpl) {
+			getrealtype(params[i].type, convtab, nconv, want);
+		}
+
+		intptr got = PTRNIL;
+		int gotptrlvl = 0;
+		if (!analyzefunexpr(ctx, exprs[i], &got, &gotptrlvl, want, nsym)) {
+			ERR("Error when parsing the expression in a module call expression.");
+			return 0;
+		}
+
+		if (got != want || gotptrlvl != params[i].ptrlvl) {
+			ERR("The expression type used as the param <%s> of the function <%s> doesn't match.",
+			    identstr(params[i].ident), identstr(ident));
+			ERR("Found <%s ptrlvl(%d)> but expects <%s ptrlvl(%d)>.",
+			    identstr(got), gotptrlvl, identstr(want), params[i].ptrlvl);
+			return 0;
+		}
+	}
+	return 1;
+}
+
 static Bool
 analyzecall(AnalyzeCtx *ctx, ECall *call, intptr *type, int *ptrlvl, int nsym)
 {
@@ -1415,6 +1490,18 @@ analyzecall(AnalyzeCtx *ctx, ECall *call, intptr *type, int *ptrlvl, int nsym)
 	if (expr->kind != EMEM) {
 		ERR("Unexpected expression <%s> in a call expression.", exprstrs[expr->kind]);
 		return 0;
+	}
+
+	if (ctx != NULL && ctx->sign != NULL) {
+		SSign *own = searchsignfun(ctx->sign, expr->addr);
+		if (own != NULL) {
+			if (!analyzesignaturecall(ctx, own, call->params, call->nparam, expr->addr, type, ptrlvl, nsym)) {
+				return 0;
+			}
+			call->type = *type;
+			call->ptrlvl = *ptrlvl;
+			return 1;
+		}
 	}
 
 	Symbol *sym = searchtopdcl(&signatures, expr->addr);
@@ -1834,6 +1921,13 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 		INFO("SCALL");
 
 		SCall *call = (SCall*) unknown;
+
+		if (ctx != NULL && ctx->sign != NULL) {
+			SSign *own = searchsignfun(ctx->sign, call->ident);
+			if (own != NULL) {
+				return analyzesignaturecall(ctx, own, call->params, call->nparam, call->ident, NULL, NULL, *nsym);
+			}
+		}
 
 		Symbol *sym = searchtopdcl(&signatures, call->ident);
 		if (sym == NULL) {
