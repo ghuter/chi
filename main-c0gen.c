@@ -161,13 +161,17 @@ main(int argc, char *argv[])
 	Symbol *sym = (Symbol*) ftptr(&ftsym, typesym.array);
 	for (int i = 0; i < typesym.nsym; i++) {
 		SStruct* str = (SStruct*) ftptr(&ftast, sym[i].stmt);
-		assert(analyzetype(str));
+		if (!analyzetype(str)) {
+			return 1;
+		}
 	}
 
 	Symbol *symd = (Symbol*) ftptr(&ftsym, identsym.array);
 	for (int i = 0; i < identsym.nsym; i++) {
 		SDecl *decl = (SDecl*) ftptr(&ftast, symd[i].stmt);
-		assert(analyzeglobalcst(decl, nsym));
+		if (!analyzeglobalcst(decl, nsym)) {
+			return 1;
+		}
 		nsym++;
 	}
 	/* printsymbolsinfo(stdout, nsym); */
@@ -175,35 +179,47 @@ main(int argc, char *argv[])
 	Symbol *symsign = (Symbol*) ftptr(&ftsym, modsym[MODSIGN].array);
 	for (int i = 0; i < modsym[MODSIGN].nsym; i++) {
 		SModSign *s = (SModSign*) ftptr(&ftast, symsign[i].stmt);
-		analyzemodsign(s);
+		if (!analyzemodsign(s)) {
+			return 1;
+		}
 	}
 
 	Symbol *symimpl = (Symbol*) ftptr(&ftsym, modsym[MODIMPL].array);
 	for (int i = 0; i < modsym[MODIMPL].nsym; i++) {
 		SModImpl *s = (SModImpl*) ftptr(&ftast, symimpl[i].stmt);
-		analyzemodimpl(s);
+		if (!analyzemodimpl(s)) {
+			return 1;
+		}
 	}
 
 	Symbol *symskel = (Symbol*) ftptr(&ftsym, modsym[MODSKEL].array);
 	for (int i = 0; i < modsym[MODSKEL].nsym; i++) {
 		SModSkel *s = (SModSkel*) ftptr(&ftast, symskel[i].stmt);
-		analyzemodskel(s);
+		if (!analyzemodskel(s)) {
+			return 1;
+		}
 	}
 
 	Symbol *symdef = (Symbol*) ftptr(&ftsym, modsym[MODDEF].array);
 	for (int i = 0; i < modsym[MODDEF].nsym; i++) {
 		SModDef *s = (SModDef*) ftptr(&ftast, symdef[i].stmt);
-		analyzemoddef(s);
+		if (!analyzemoddef(s)) {
+			return 1;
+		}
 	}
 
 	Symbol *symf = (Symbol*) ftptr(&ftsym, signatures.array);
 	for (int i = 0; i < signatures.nsym; i++) {
 		intptr stmt = symf[i].stmt;
 		SFun* fun = (SFun*) ftptr(&ftast, stmt);
-		assert(analyzefun(NULL, fun, stmt, nsym));
+		if (!analyzefun(NULL, fun, stmt, nsym)) {
+			return 1;
+		}
 	}
 
-	assert(analyzepub(&pubsym) == 1);
+	if (!analyzepub(&pubsym)) {
+		return 1;
+	}
 	/*
 	printsymbols(stdout, &typesym);
 	printsymbols(stdout, &identsym);
@@ -222,7 +238,13 @@ main(int argc, char *argv[])
 	int idx = ftalloc(&ftcode, 1);
 	code = (char*)ftptr(&ftcode, idx);
 	size_t sz = gen(code, typesym, identsym, signatures, funsym, modsym, pubsym);
+	if (sz == 0) {
+		return 1;
+	}
 	/* dump to stdout */
-	assert(write(1, code, sz));
+	if (write(1, code, sz) != (ssize_t) sz) {
+		perror("write");
+		return 1;
+	}
+	return 0;
 }
-

@@ -1035,7 +1035,11 @@ parse_stmt_block(const ETok *t, intptr *stmt)
 	intptr *saveaddr = &retaddr;
 
 	if (t[i] == RBRACES) {
-		return -1;
+		intptr naddr = ftalloc(&ftast, sizeof(UnknownStmt));
+		UnknownStmt *n = (UnknownStmt*) ftptr(&ftast, naddr);
+		*n = SNOP;
+		*stmt = naddr;
+		return i + 1;
 	}
 
 	for (;;) {

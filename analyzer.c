@@ -1684,6 +1684,8 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 {
 	UnknownStmt *unknown = (UnknownStmt*) ftptr(&ftast, stmt);
 	switch (*unknown) {
+	case SNOP:
+		return 1;
 	case SSEQ: {
 		INFO("SSEQ");
 
@@ -2738,6 +2740,17 @@ analyzepub(StmtArray *pubsym)
 						ERR("Error <%s> is public but not the type <%s> of the param <%s>.", identstr(st->ident), identstr(m[j].type), identstr(m[j].ident));
 						return 0;
 					}
+				}
+			}
+			break;
+		}
+		case SDECL: {
+			SDecl *decl = (SDecl*) unknown;
+			if (decl->type != PTRNIL && !islangtype(decl->type)) {
+				if (!ispub(pubsym, decl->type, structkind)) {
+					ERR("The public declaration <%s> uses the non public type <%s>.",
+					    identstr(decl->ident), identstr(decl->type));
+					return 0;
 				}
 			}
 			break;

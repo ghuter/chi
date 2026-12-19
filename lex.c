@@ -151,23 +151,17 @@ printtok(FILE *o, Tok t)
 static ETok
 peek_float(int *d, int sign, int64_t n)
 {
-	(void) n;
-	int64_t val = 0;
+	int64_t frac = 0;
+	double scale = 1.0;
 	char c = peekc();
 	while (c >= '0' && c <= '9') {
 		forward();
-		int ic = c - '0';
-		val *= 10;
-		val += ic;
+		frac = frac * 10 + (c - '0');
+		scale *= 10.0;
 		c = peekc();
 	}
 
-	double dval = (double) val;
-	while (dval > 1.0) {
-		dval *= 0.1;
-	}
-
-	dval += (double) n;
+	double dval = (double) n + (double) frac / scale;
 	dval *= sign;
 
 	OK((*d = floatsave(dval)) >= 0);
@@ -447,9 +441,6 @@ peek(void)
 		if (c == '=') {
 			forward();
 			tok.type = SUB_ASSIGN;
-		} else if (c >= '0' && c <= '9') {
-			forward();
-			tok.type = peek_dec(&idx, -1, c);
 		} else {
 			tok.type = SUB;
 		}
@@ -536,4 +527,3 @@ getnext(void)
 	tok_forward();
 	return t;
 }
-
