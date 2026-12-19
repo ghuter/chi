@@ -60,11 +60,13 @@ tests: $(BIN)
 	sh tests/test.sh ./lexer tests/tests-lexer
 	sh tests/test.sh ./parser tests/tests-parser
 	sh tests/test.sh ./analyzer tests/tests-analyzer
+	sh tests/test.sh ./gen tests/tests-c0gen
 
 rebuild-test:
 	sh tests/build-test.sh ./lexer tests/tests-lexer
 	sh tests/build-test.sh ./parser tests/tests-parser
 	sh tests/build-test.sh ./analyzer tests/tests-analyzer
+	sh tests/build-test.sh ./gen tests/tests-c0gen
 
 .PHONY: all clean format rebuild-test
 

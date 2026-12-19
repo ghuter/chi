@@ -670,6 +670,14 @@ genstmt(StmtArray pubsym, intptr stmt)
 		CODEADD(";\n");
 		break;
 	}
+	case SEXPRASSIGN: {
+		SExprAssign *assign = (SExprAssign*) ptr;
+		genexpr(assign->left);
+		CODEADD(" = ");
+		genexpr(assign->right);
+		CODEADD(";\n");
+		break;
+	}
 	case SIF: {
 		SIf *_if = (SIf*) ptr;
 		CODEADD("if (");
