@@ -11,6 +11,8 @@ implementations, skeletons and definitions.
   generic parameters and module parameters.
 - **Imports and enums** - Multi-file programs with `pub` visibility and
   distinct enum types.
+- **Basic standard library** - `std/` provides memory, strings, I/O, `StrBuf`,
+  formatted output and generic `Vec[T]` built on the module system.
 - **By-value generics** - Monomorphized generic signature instantiations with
   specialized C structs, vtables, bundles and skeleton functions.
 - **Interoperability** - Seamless integration with existing C code and
@@ -59,6 +61,11 @@ to the importing file and any `-I DIR` directories passed to `chic`:
 ```sh
 ./chic -b -I lib -o prog.c0 main.chi
 ```
+
+The repository root is also searched automatically, so programs anywhere can
+use the standard library with `import "std/prelude.chi";` (or individual
+modules such as `std/io.chi`, `std/vec.chi`). See
+[docs/stdlib.md](docs/stdlib.md) for the API and generic design.
 
 The compiler itself reads from stdin and writes C to stdout:
 
@@ -173,6 +180,49 @@ R :: make();           // assigned by generated chi_init() before main
 - Control flow supports block or single-statement `if`/`else`/`for`/`while`
   bodies, `break`, `continue`, and bare expression statements.
 
+### Standard library
+
+```chi
+import "std/prelude.chi";
+
+Point :: struct { x: i32; y: i32; }
+
+PointDisplay :: impl Display [Point] {
+	format :: fun (out: ^StrBuf, value: Point) {
+		sb_append(out, "(");
+		sb_append_i32(out, value.x);
+		sb_append(out, ", ");
+		sb_append_i32(out, value.y);
+		sb_append(out, ")");
+	}
+}
+
+PointShow :: define SShow [Point] (D: PointDisplay, W: StdoutWriter);
+PointVec  :: define SVec [Point];
+
+main :: fun () i32 {
+	v := VecI32.new();
+	VecI32.push(@v, 42);
+	println_i32(^VecI32.get(@v, 0 as u64));
+	VecI32.free(@v);
+	PointShow.println(Point { x: 3, y: 4 });
+	return 0;
+}
+```
+
+The basic library (`std/`) currently contains:
+
+| Module | Contents |
+| --- | --- |
+| `std/mem.chi` | `mem_alloc`, `mem_realloc`, `mem_free`, raw copy/move/fill/compare |
+| `std/str.chi` | NUL-terminated `^u8` strings: length, compare, copy, duplicate, concat, find, prefix/suffix |
+| `std/io.chi` | stdout/stderr write helpers and the `Writer` signature with `StdoutWriter`/`StderrWriter` |
+| `std/fmt.chi` | `StrBuf` builder, `Display[T]`, generic `Show[T]` skeleton, scalar print helpers |
+| `std/core.chi` | `Eq[T]`, `Clone[T]`, `Hash[T]` traits with scalar implementations |
+| `std/vec.chi` | `Vec[T]` generic signature and `SVec` skeleton, with `VecI32`/`VecU64` definitions |
+| `std/math.chi` | min/max/abs/clamp helpers for integer and float scalars |
+| `std/prelude.chi` | umbrella import for the whole basic library |
+
 ## Examples
 
 The [examples](examples) directory contains runnable, documented programs:
@@ -187,6 +237,7 @@ The [examples](examples) directory contains runnable, documented programs:
 | [hashmap.chi](examples/hashmap.chi) | Generic hash map with `Hasher`/`Equals` module parameters |
 | [enums.chi](examples/enums.chi) | Enum declarations, values, casts, comparisons and struct fields |
 | [generic-values.chi](examples/generic-values.chi) | Monomorphized by-value generic cells for `i32` and a struct |
+| [stdlib.chi](examples/stdlib.chi) | Standard library tour: I/O, strings, `StrBuf`, custom `Display`/`Show`, generic `Vec` |
 | [interop.chi](examples/interop.chi) | Calling C library functions through prototypes |
 
 Build and run an example:
@@ -205,6 +256,7 @@ make tests        # lexer/parser/analyzer/gen snapshots + compile every generate
 make runtime-test # 600 runtime checks on the helpers in lib/c0.h
 make e2e          # compile and run tests/e2e/*.chi and all examples/*.chi
 make feature-test # imports, enums, globals, control-flow and monomorphization fixtures
+make stdlib-test  # basic standard library end-to-end tests
 make check        # all of the above
 ```
 
@@ -219,6 +271,8 @@ make check        # all of the above
 - `tests/planned` contains feature fixtures and negative compile tests
   (expected diagnostic substrings, import cycles, privacy, visibility,
   enums/generics). Run them with `make feature-test`.
+- `tests/stdlib` contains end-to-end tests for the standard library modules
+  and generic traits/containers. Run them with `make stdlib-test`.
 - Regenerate snapshots after an intentional output change with
   `make rebuild-test`.
 
@@ -235,6 +289,7 @@ make check        # all of the above
 | `lib/fatarena.*`, `lib/map.*`, `lib/token.*` | Arenas, hash map and token utilities |
 | `chic` | User-facing compile/build driver |
 | `examples/` | Documented example programs |
+| `std/` | Basic standard library written in Chi |
 | `tests/` | Unit, runtime and end-to-end test pipelines |
 | `docs/` | Module lowering notes, monomorphization design and early sketches |
 
@@ -261,10 +316,15 @@ make check        # all of the above
   bodies starting with `-`, `^` or `(` require braces to avoid ambiguity.
 - Generic monomorphization covers signatures, skeletons, implementations and
   definitions instantiated with concrete language types, global structs or
-  enums. Generic top-level functions and nested generic type expressions are
-  not part of the language. Generic skeleton values can be copied, passed,
-  stored and have their address taken, but arithmetic/comparisons/casts on a
-  bare generic `T` are rejected until instantiated in an implementation.
+  enums. Pointer types such as `^u8` cannot be generic arguments yet, generic
+  top-level functions and nested generic type expressions are not part of the
+  language. Generic skeleton values can be copied, passed, stored and have
+  their address taken, but arithmetic/comparisons/casts on a bare generic `T`
+  are rejected until instantiated in an implementation.
+- The basic standard library in `std/` covers memory, strings, unbuffered I/O,
+  `StrBuf`/`Show` formatting for integers and booleans, generic `Vec[T]` and
+  scalar math. Float formatting, slices, maps, file I/O, error handling and
+  dynamic strings as `Display` values are not implemented yet.
 - Diagnostics currently report compiler line numbers as 0 and do not include
   source file/line context for imported files.
 - No implicit narrowing between numeric types; use an explicit `as` cast.
