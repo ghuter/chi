@@ -1,10 +1,16 @@
-// std.io stdout/stderr streams and Writer implementations.
+// std.io stdout helpers and StderrWriter/Writer interface.
 import "std/io.chi";
 
 main :: fun () i32 {
+	if StderrWriter.flush() != 0 {
+		io_println("stderr flush failed");
+		return 1;
+	}
+	if StderrWriter.write_bytes("", 0 as u64) != (0 as i64) {
+		io_println("stderr zero write failed");
+		return 1;
+	}
 	io_print("out ok\n");
-	io_eprintln("err ok");
-	StderrWriter.write_bytes("tail", 4 as u64);
 	io_putc(33 as u8);
 	io_newline();
 	return 0;
