@@ -1488,11 +1488,6 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 			return 0;
 		}
 
-		if (isgeneric(unop->type)) {
-			ERR("Cannot deref a generic <%s>.", identstr(unop->type));
-			return 0;
-		}
-
 		if (unop->ptrlvl < 1) {
 			ERR("Trying to deref a non ptr.");
 			return 0;

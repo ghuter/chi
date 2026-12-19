@@ -234,8 +234,9 @@ Calls to top-level functions (for example a prototype such as `malloc` or
 - Non-generic signature structs are prefixed `<Signature>__`; generic
   instantiation structs are `<Signature>__<Struct>__<args>`.
 - Generic arguments are concrete types; generic values can be stored, copied,
-  passed, returned and addressed. Bare generic `T` arithmetic, comparisons,
-  casts or field access are rejected in skeletons until instantiated.
+  passed, returned, addressed and read/written through `^T` pointers or
+  subscripts. Bare generic `T` arithmetic, comparisons, casts or field access
+  are rejected in skeletons until instantiated.
 - A generic signature emits no standalone vtable/struct types; only its
   instantiations are emitted (discovered from implementations, definitions and
   recursive module parameters).
