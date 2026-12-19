@@ -359,6 +359,7 @@ typedef struct {
 static Symbols *g_mods = NULL;
 static Symbols *g_typesym = NULL;
 static char g_c0h_path[PATH_MAX] = "lib/c0.h";
+static char g_repo_root[PATH_MAX] = "";
 
 void
 gen_set_exe_path(const char *argv0)
@@ -377,7 +378,14 @@ gen_set_exe_path(const char *argv0)
 		return;
 	}
 	*slash = '\0';
+	snprintf(g_repo_root, sizeof(g_repo_root), "%.4000s", buf);
 	snprintf(g_c0h_path, sizeof(g_c0h_path), "%.4080s/lib/c0.h", buf);
+}
+
+const char *
+gen_repo_root(void)
+{
+	return g_repo_root;
 }
 
 static void genexpr(intptr expr, GenCtx *ctx, Bool constinit);

@@ -832,6 +832,20 @@ main(int argc, char *argv[])
 		}
 	}
 	parse_include_env();
+	const char *root_include = gen_repo_root();
+	if (root_include != NULL && root_include[0] != '\0' && ninclude_dirs < MAXINCLUDE) {
+		Bool seen = 0;
+		for (int i = 0; i < ninclude_dirs; i++) {
+			if (strcmp(include_dirs[i], root_include) == 0) {
+				seen = 1;
+				break;
+			}
+		}
+		if (!seen) {
+			snprintf(include_dirs[ninclude_dirs], sizeof(include_dirs[0]), "%s", root_include);
+			ninclude_dirs++;
+		}
+	}
 
 	int pagesz = getpgsz();
 
