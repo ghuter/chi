@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<meta name="description" content="Chi is a systems programming language built on C's model. A four-layer module system, by-value generics, imports, enums and a small standard library compile to plain C you can read.">
+	<title>Chi — Write modules. Read the C.</title>
+	<link rel="stylesheet" href="styles.css">
+	<script src="app.js" defer></script>
+</head>
+<body>
+	<a class="skip-link" href="#main">Skip to content</a>
+
+	<div class="shell">
+		<aside class="sidebar" aria-label="Site">
+			<a class="brand" href="#overview" aria-label="Chi — overview">
+				<span>chi</span><span class="brand__colon" aria-hidden="true">::</span>
+			</a>
+			<p class="sidebar__tagline">A systems language built on C's model, compiled to readable C.</p>
+
+			<nav class="nav" aria-labelledby="nav-explore">
+				<p class="nav__label" id="nav-explore">Explore</p>
+				<ul class="nav__list">
+					<li>
+						<a class="nav__link" href="#overview" data-section="overview" aria-current="location">
+							<svg class="nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<rect x="4" y="4" width="6" height="6" rx="1.5"></rect>
+								<rect x="14" y="4" width="6" height="6" rx="1.5"></rect>
+								<rect x="4" y="14" width="6" height="6" rx="1.5"></rect>
+								<rect x="14" y="14" width="6" height="6" rx="1.5"></rect>
+							</svg>
+							<span>Overview</span>
+						</a>
+					</li>
+					<li>
+						<a class="nav__link" href="#modules" data-section="modules">
+							<svg class="nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M12 4 4 8l8 4 8-4-8-4Z"></path>
+								<path d="m4 12 8 4 8-4"></path>
+								<path d="m4 16 8 4 8-4"></path>
+							</svg>
+							<span>Modules</span>
+						</a>
+					</li>
+					<li>
+						<a class="nav__link" href="#generics" data-section="generics">
+							<svg class="nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="m8 5-4 7 4 7"></path>
+								<path d="m16 5 4 7-4 7"></path>
+							</svg>
+							<span>Generics</span>
+						</a>
+					</li>
+					<li>
+						<a class="nav__link" href="#library" data-section="library">
+							<svg class="nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5v-15Z"></path>
+								<path d="M5 20.5A2.5 2.5 0 0 1 7.5 18H19v3H7.5A2.5 2.5 0 0 1 5 20.5Z"></path>
+							</svg>
+							<span>Library</span>
+						</a>
+					</li>
+					<li>
+						<a class="nav__link" href="#start" data-section="start">
+							<svg class="nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<rect x="3" y="4" width="18" height="16" rx="3"></rect>
+								<path d="m7 9 3 3-3 3"></path>
+								<path d="M13 15h4"></path>
+							</svg>
+							<span>Get Started</span>
+						</a>
+					</li>
+				</ul>
+			</nav>
+
+			<nav class="nav" aria-labelledby="nav-project">
+				<p class="nav__label" id="nav-project">Project</p>
+				<ul class="nav__list">
+					<li>
+						<a class="nav__link" href="https://github.com/ghuter/chi/blob/main/README.md" target="_blank" rel="noopener">
+							<span>Documentation</span>
+							<svg class="nav__ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M7 17 17 7"></path>
+								<path d="M9 7h8v8"></path>
+							</svg>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+					</li>
+					<li>
+						<a class="nav__link" href="https://github.com/ghuter/chi/blob/main/docs/module-codegen.md" target="_blank" rel="noopener">
+							<span>Code Generation Notes</span>
+							<svg class="nav__ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M7 17 17 7"></path>
+								<path d="M9 7h8v8"></path>
+							</svg>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+					</li>
+					<li>
+						<a class="nav__link" href="https://github.com/ghuter/chi" target="_blank" rel="noopener">
+							<span>GitHub</span>
+							<svg class="nav__ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M7 17 17 7"></path>
+								<path d="M9 7h8v8"></path>
+							</svg>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+					</li>
+				</ul>
+			</nav>
+
+			<div class="sidebar__foot">
+				<a href="https://github.com/ghuter/chi/blob/main/LICENSE.md" target="_blank" rel="noopener">
+					MIT License
+					<span class="visually-hidden"> (opens in a new tab)</span>
+				</a>
+			</div>
+		</aside>
+
+		<div class="main">
+			<header class="toolbar">
+				<div class="toolbar__inner">
+					<a class="brand brand--compact" href="#overview" aria-label="Chi — overview">
+						<span>chi</span><span class="brand__colon" aria-hidden="true">::</span>
+					</a>
+					<div class="toolbar__where">
+						<span>Chi</span>
+						<span class="toolbar__sep" aria-hidden="true">/</span>
+						<span id="current-section" aria-hidden="true">Overview</span>
+					</div>
+					<a class="btn btn--tinted btn--small toolbar__cta" href="https://github.com/ghuter/chi" target="_blank" rel="noopener">
+						<span>GitHub</span>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+							<path d="M7 17 17 7"></path>
+							<path d="M9 7h8v8"></path>
+						</svg>
+						<span class="visually-hidden"> (opens in a new tab)</span>
+					</a>
+				</div>
+			</header>
+
+			<main id="main" class="content" tabindex="-1">
+				<section id="overview" class="section hero" aria-labelledby="hero-title">
+					<div class="wrap">
+						<p class="hero__kicker">
+							<span>chi</span>
+							<span class="hero__op">::</span>
+							<span>a systems language</span>
+						</p>
+						<h1 id="hero-title" class="hero__title">Write modules.<br>Read the C.</h1>
+						<p class="hero__lede">Chi is a systems programming language built on C's model. It adds a four-layer module system, by-value generics, imports, enums and a small standard library — and compiles to plain C you can read.</p>
+						<div class="hero__actions">
+							<a class="btn btn--prominent" href="#start">
+								<span>Get Started</span>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M12 5v14"></path>
+									<path d="m6 13 6 6 6-6"></path>
+								</svg>
+							</a>
+							<a class="btn btn--tinted" href="https://github.com/ghuter/chi" target="_blank" rel="noopener">
+								<span>View on GitHub</span>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M7 17 17 7"></path>
+									<path d="M9 7h8v8"></path>
+								</svg>
+								<span class="visually-hidden"> (opens in a new tab)</span>
+							</a>
+						</div>
+						<p class="hero__meta">Open source under the MIT License. Needs only a C compiler, make and a POSIX shell.</p>
+
+						<figure class="lowering" aria-labelledby="lowering-title">
+							<div class="lowering__head">
+								<div>
+									<p class="lowering__label" id="lowering-title">Lowering Preview</p>
+									<p class="lowering__hint">The same module, as Chi source and generated C.</p>
+								</div>
+								<div class="segmented" role="tablist" aria-label="Choose code language">
+									<button type="button" id="tab-chi" role="tab" aria-selected="true" aria-controls="panel-chi" tabindex="0">Chi</button>
+									<button type="button" id="tab-c" role="tab" aria-selected="false" aria-controls="panel-c" tabindex="-1">C</button>
+								</div>
+							</div>
+							<div class="code-well">
+								<div class="filebar">
+									<span class="filebar__name" id="lowering-file">hello.chi</span>
+									<span class="filebar__note" id="lowering-note">Chi source</span>
+								</div>
+								<div class="code-panel" id="panel-chi" role="tabpanel" aria-labelledby="tab-chi" tabindex="0">
+<pre><code><span class="tok-n">puts</span> :: <span class="tok-k">fun</span> (s: ^u8) i32;
+
+<span class="tok-n">Stringer</span> :: <span class="tok-k">signature</span> {
+    string :: <span class="tok-k">fun</span> () ^u8;
+}
+
+<span class="tok-n">HelloString</span> :: <span class="tok-k">impl</span> Stringer {
+    string :: <span class="tok-k">fun</span> () ^u8 {
+        <span class="tok-k">return</span> "hello from Chi";
+    }
+}
+
+<span class="tok-n">main</span> :: <span class="tok-k">fun</span> () i32 {
+    puts(HelloString.string());
+    <span class="tok-k">return</span> 0;
+}</code></pre>
+								</div>
+								<div class="code-panel" id="panel-c" role="tabpanel" aria-labelledby="tab-c" tabindex="0" hidden>
+<pre><code><span class="tok-k">typedef</span> <span class="tok-k">struct</span> Stringer Stringer;
+<span class="tok-k">typedef</span> u8* (*string_fn)(void);
+
+<span class="tok-k">struct</span> Stringer {
+    string_fn string;
+};
+
+<span class="tok-k">static</span> u8*
+HelloString__string(void)
+{
+    <span class="tok-k">return</span> ((u8*)"hello from Chi");
+}
+
+Stringer HelloString = (Stringer) {
+    .string = HelloString__string,
+};</code></pre>
+								</div>
+							</div>
+							<figcaption class="lowering__caption">Trimmed and re-indented from the C output of <code>./chic</code>; the full file also embeds the runtime header, module declarations and <code>main</code>.</figcaption>
+						</figure>
+					</div>
+				</section>
+
+				<section id="modules" class="section" aria-labelledby="modules-title">
+					<div class="wrap">
+						<h2 id="modules-title" class="section__title">Modules are built in four layers.</h2>
+						<p class="section__lede">Signatures, implementations, skeletons and definitions separate what a module promises from how it is built — and let one skeleton become many concrete modules.</p>
+						<ol class="layer-list" aria-label="The four module layers">
+							<li class="layer">
+								<span class="layer__kw">signature</span>
+								<div>
+									<h3 class="layer__title">The contract</h3>
+									<p class="layer__text">Declares the functions and data types a module provides, plus any generic parameters and the modules it depends on.</p>
+								</div>
+							</li>
+							<li class="layer">
+								<span class="layer__kw">impl</span>
+								<div>
+									<h3 class="layer__title">Concrete code</h3>
+									<p class="layer__text">Implements a signature for concrete types and module arguments. An implementation can itself be generic.</p>
+								</div>
+							</li>
+							<li class="layer">
+								<span class="layer__kw">skeleton</span>
+								<div>
+									<h3 class="layer__title">Reusable code</h3>
+									<p class="layer__text">Written once against a signature and its module parameters, checked once, then specialized when it is defined.</p>
+								</div>
+							</li>
+							<li class="layer">
+								<span class="layer__kw">define</span>
+								<div>
+									<h3 class="layer__title">The binding</h3>
+									<p class="layer__text">Turns a skeleton into a concrete module by choosing type arguments and binding the module parameters.</p>
+								</div>
+							</li>
+						</ol>
+					</div>
+				</section>
+
+				<section id="generics" class="section" aria-labelledby="generics-title">
+					<div class="wrap">
+						<div class="generics-grid">
+							<div>
+								<h2 id="generics-title" class="section__title">Generics that become concrete types.</h2>
+								<p class="section__lede">Type parameters are values, not erased pointers. Each concrete argument produces its own C types, module bundle and functions — while one skeleton stays the source of truth.</p>
+								<dl class="facts">
+									<div class="fact">
+										<dt>Values, not erased pointers.</dt>
+										<dd>A type parameter can be a field, parameter or return type. <code>PointBox</code> emits <code>Point value</code>, not <code>void*</code>.</dd>
+									</div>
+									<div class="fact">
+										<dt>One skeleton, specialized per type.</dt>
+										<dd><code>SBox</code> is checked once and specialized for each type argument. Definitions with the same skeleton and arguments share the generated functions.</dd>
+									</div>
+									<div class="fact">
+										<dt>Modules compose.</dt>
+										<dd>Signatures take modules as parameters, such as <code>Compare[T]</code> or <code>Hasher[T]</code>. Nested module bundles become concrete structs.</dd>
+									</div>
+									<div class="fact">
+										<dt>User types join in.</dt>
+										<dd>Language types, structs and enums are valid arguments. User types implement traits with ordinary <code>impl</code> modules.</dd>
+									</div>
+								</dl>
+							</div>
+
+							<div class="generics-code">
+								<figure class="codecard">
+									<figcaption class="codecard__head">
+										<span class="codecard__name">box.chi</span>
+										<span class="codecard__meta">Chi source</span>
+									</figcaption>
+									<div class="codecard__body">
+<pre><code><span class="tok-n">Point</span> :: <span class="tok-k">struct</span> { x: i32; y: i32; }
+
+<span class="tok-n">Box</span> :: <span class="tok-k">signature</span> [T] {
+  Cell :: <span class="tok-k">struct</span> { value: T; }
+  make :: <span class="tok-k">fun</span> (v: T) Cell;
+  get :: <span class="tok-k">fun</span> (c: Cell) T;
+}
+
+<span class="tok-n">SBox</span> :: <span class="tok-k">skeleton</span> Box {
+  make :: <span class="tok-k">fun</span> (v: T) Cell { <span class="tok-k">return</span> Cell { value: v }; }
+  get :: <span class="tok-k">fun</span> (c: Cell) T { <span class="tok-k">return</span> c.value; }
+}
+
+<span class="tok-n">PointBox</span> :: <span class="tok-k">define</span> SBox [Point];</code></pre>
+									</div>
+								</figure>
+								<figure class="codecard">
+									<figcaption class="codecard__head">
+										<span class="codecard__name">box.c0</span>
+										<span class="codecard__meta">Generated C · excerpt</span>
+									</figcaption>
+									<div class="codecard__body">
+<pre><code><span class="tok-k">typedef</span> <span class="tok-k">struct</span> Box__Point Box__Point;
+<span class="tok-k">typedef</span> <span class="tok-k">struct</span> Box__Cell__Point Box__Cell__Point;
+
+<span class="tok-k">struct</span> Box__Cell__Point {
+  Point value;
+};
+
+<span class="tok-k">typedef</span> Box__Cell__Point (*Box__Point__make_fn)(Point v);
+<span class="tok-k">typedef</span> Point (*Box__Point__get_fn)(Box__Cell__Point c);</code></pre>
+									</div>
+								</figure>
+							</div>
+						</div>
+					</div>
+				</section>
+
+				<section id="library" class="section section--grouped" aria-labelledby="library-title">
+					<div class="wrap">
+						<h2 id="library-title" class="section__title">A small library, written in Chi.</h2>
+						<p class="section__lede">Memory, strings, streams, formatting, core traits and a generic vector — enough to write real programs while reading the code behind them.</p>
+						<h3 class="list-heading" id="stdlib-heading">Standard Library · std/</h3>
+						<ul class="list" aria-labelledby="stdlib-heading">
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/prelude.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/prelude.chi</span>
+										<span class="list-row__desc">One import for the whole basic library.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/vec.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/vec.chi</span>
+										<span class="list-row__desc"><code>Vec[T]</code>: growable, contiguous storage for any type.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/fmt.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/fmt.chi</span>
+										<span class="list-row__desc"><code>StrBuf</code>, <code>Display[T]</code> and <code>Show[T]</code> formatting.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/io.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/io.chi</span>
+										<span class="list-row__desc">Standard streams and the <code>Writer</code> signature.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/core.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/core.chi</span>
+										<span class="list-row__desc"><code>Eq</code>, <code>Clone</code> and <code>Hash</code> traits.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/str.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/str.chi</span>
+										<span class="list-row__desc">NUL-terminated <code>^u8</code> string helpers.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/mem.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/mem.chi</span>
+										<span class="list-row__desc">Allocation and raw memory primitives.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+							<li>
+								<a class="list-row" href="https://github.com/ghuter/chi/blob/main/std/math.chi" target="_blank" rel="noopener">
+									<span class="list-row__main">
+										<span class="list-row__name">std/math.chi</span>
+										<span class="list-row__desc">Small scalar helpers for integers and floats.</span>
+									</span>
+									<svg class="list-row__chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="m6 3 5 5-5 5"></path>
+									</svg>
+									<span class="visually-hidden"> (opens in a new tab)</span>
+								</a>
+							</li>
+						</ul>
+						<div class="library__foot">
+							<p>Every module is plain Chi, built on the same module system.</p>
+							<a href="https://github.com/ghuter/chi/blob/main/docs/stdlib.md" target="_blank" rel="noopener">
+								<span>Library Reference</span>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M7 17 17 7"></path>
+									<path d="M9 7h8v8"></path>
+								</svg>
+								<span class="visually-hidden"> (opens in a new tab)</span>
+							</a>
+						</div>
+					</div>
+				</section>
+
+				<section id="start" class="section" aria-labelledby="start-title">
+					<div class="wrap">
+						<h2 id="start-title" class="section__title">From clone to first binary.</h2>
+						<p class="section__lede">Chi builds with a C compiler, make and a POSIX shell. Clone the repository, build the compiler, then compile an example in one command.</p>
+
+						<div class="start-grid">
+							<div class="terminal" role="group" aria-label="Build and run Chi from source">
+								<div class="terminal__bar">
+									<span class="terminal__title">Terminal</span>
+									<button class="btn btn--tinted btn--small copy-btn" id="copy-commands" type="button" data-copy="git clone https://github.com/ghuter/chi&#10;cd chi&#10;make&#10;./chic -b -o /tmp/hello.c0 examples/hello.chi&#10;/tmp/hello">Copy Commands</button>
+								</div>
+								<span id="copy-status" class="visually-hidden" role="status" aria-live="polite"></span>
+<pre><code><span class="prompt">$</span> git clone https://github.com/ghuter/chi
+<span class="prompt">$</span> cd chi
+<span class="prompt">$</span> make
+<span class="prompt">$</span> ./chic -b -o /tmp/hello.c0 examples/hello.chi
+<span class="prompt">$</span> /tmp/hello
+<span class="output">Hello, world!</span></code></pre>
+							</div>
+
+							<div class="next" aria-labelledby="next-title">
+								<h3 class="next__title" id="next-title">Read Next</h3>
+								<ul class="next__list">
+									<li>
+										<a class="next__link" href="https://github.com/ghuter/chi/blob/main/README.md" target="_blank" rel="noopener">
+											<span>
+												<strong>Getting Started</strong>
+												<small>Language overview, modules, generics and build steps</small>
+											</span>
+											<svg class="next__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+												<path d="M7 17 17 7"></path>
+												<path d="M9 7h8v8"></path>
+											</svg>
+											<span class="visually-hidden"> (opens in a new tab)</span>
+										</a>
+									</li>
+									<li>
+										<a class="next__link" href="https://github.com/ghuter/chi/blob/main/docs/stdlib.md" target="_blank" rel="noopener">
+											<span>
+												<strong>Standard Library Reference</strong>
+												<small>Every module, function and trait in std/</small>
+											</span>
+											<svg class="next__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+												<path d="M7 17 17 7"></path>
+												<path d="M9 7h8v8"></path>
+											</svg>
+											<span class="visually-hidden"> (opens in a new tab)</span>
+										</a>
+									</li>
+									<li>
+										<a class="next__link" href="https://github.com/ghuter/chi/blob/main/docs/module-codegen.md" target="_blank" rel="noopener">
+											<span>
+												<strong>Module Code Generation</strong>
+												<small>How signatures, skeletons and bundles lower to C</small>
+											</span>
+											<svg class="next__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+												<path d="M7 17 17 7"></path>
+												<path d="M9 7h8v8"></path>
+											</svg>
+											<span class="visually-hidden"> (opens in a new tab)</span>
+										</a>
+									</li>
+									<li>
+										<a class="next__link" href="https://github.com/ghuter/chi/tree/main/examples" target="_blank" rel="noopener">
+											<span>
+												<strong>Examples</strong>
+												<small>Runnable programs, from hello and structs to Quicksort</small>
+											</span>
+											<svg class="next__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+												<path d="M7 17 17 7"></path>
+												<path d="M9 7h8v8"></path>
+											</svg>
+											<span class="visually-hidden"> (opens in a new tab)</span>
+										</a>
+									</li>
+								</ul>
+							</div>
+						</div>
+					</div>
+				</section>
+			</main>
+
+			<footer class="footer">
+				<div class="wrap footer__inner">
+					<div>
+						<a class="brand" href="#overview" aria-label="Chi — overview">
+							<span>chi</span><span class="brand__colon" aria-hidden="true">::</span>
+						</a>
+						<p class="footer__blurb">An open-source systems language built on C's model, compiled to readable C.</p>
+					</div>
+					<nav class="footer__nav" aria-label="Project links">
+						<a href="https://github.com/ghuter/chi/blob/main/README.md" target="_blank" rel="noopener">
+							<span>Documentation</span>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+						<a href="https://github.com/ghuter/chi/blob/main/docs/stdlib.md" target="_blank" rel="noopener">
+							<span>Library</span>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+						<a href="https://github.com/ghuter/chi" target="_blank" rel="noopener">
+							<span>GitHub</span>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+						<a href="https://github.com/ghuter/chi/blob/main/LICENSE.md" target="_blank" rel="noopener">
+							<span>MIT License</span>
+							<span class="visually-hidden"> (opens in a new tab)</span>
+						</a>
+					</nav>
+				</div>
+			</footer>
+		</div>
+	</div>
+
+	<nav class="tabbar" aria-label="Sections">
+		<a class="tab" href="#overview" data-section="overview" aria-current="location">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<rect x="4" y="4" width="6" height="6" rx="1.5"></rect>
+				<rect x="14" y="4" width="6" height="6" rx="1.5"></rect>
+				<rect x="4" y="14" width="6" height="6" rx="1.5"></rect>
+				<rect x="14" y="14" width="6" height="6" rx="1.5"></rect>
+			</svg>
+			<span>Overview</span>
+		</a>
+		<a class="tab" href="#modules" data-section="modules">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<path d="M12 4 4 8l8 4 8-4-8-4Z"></path>
+				<path d="m4 12 8 4 8-4"></path>
+				<path d="m4 16 8 4 8-4"></path>
+			</svg>
+			<span>Modules</span>
+		</a>
+		<a class="tab" href="#generics" data-section="generics">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<path d="m8 5-4 7 4 7"></path>
+				<path d="m16 5 4 7-4 7"></path>
+			</svg>
+			<span>Generics</span>
+		</a>
+		<a class="tab" href="#library" data-section="library">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5v-15Z"></path>
+				<path d="M5 20.5A2.5 2.5 0 0 1 7.5 18H19v3H7.5A2.5 2.5 0 0 1 5 20.5Z"></path>
+			</svg>
+			<span>Library</span>
+		</a>
+		<a class="tab" href="#start" data-section="start">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+				<rect x="3" y="4" width="18" height="16" rx="3"></rect>
+				<path d="m7 9 3 3-3 3"></path>
+				<path d="M13 15h4"></path>
+			</svg>
+			<span>Start</span>
+		</a>
+	</nav>
+</body>
+</html>
