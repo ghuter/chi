@@ -1,0 +1,78 @@
+// std.core generic traits with a custom type, and std.math helpers.
+import "std/prelude.chi";
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+PointEq :: impl Eq [Point] {
+	equal :: fun (a: Point, b: Point) bool {
+		return a.x == b.x && a.y == b.y;
+	}
+}
+
+Same :: signature [T] (E: Eq[T]) {
+	check :: fun (a: T, b: T) bool;
+}
+
+SSame :: skeleton Same {
+	check :: fun (a: T, b: T) bool {
+		return E.equal(a, b);
+	}
+}
+
+I32Same :: define SSame [i32] (E: EqI32);
+PointSame :: define SSame [Point] (E: PointEq);
+
+main :: fun () i32 {
+	if !I32Same.check(4, 4) || I32Same.check(4, 5) {
+		io_println("i32 eq failed");
+		return 1;
+	}
+	p1 :: Point { x: 1, y: 2 };
+	p2 :: Point { x: 1, y: 2 };
+	p3 :: Point { x: 1, y: 3 };
+	if !PointSame.check(p1, p2) || PointSame.check(p1, p3) {
+		io_println("point eq failed");
+		return 1;
+	}
+	if !EqU64.equal(7 as u64, 7 as u64) || EqBool.equal(true, false) || !EqU8.equal(3 as u8, 3 as u8) {
+		io_println("builtin eq failed");
+		return 1;
+	}
+	if CloneI32.clone(-7) != -7 || CloneU64.clone(8 as u64) != (8 as u64) || !CloneBool.clone(true) {
+		io_println("clone failed");
+		return 1;
+	}
+	if HashU64.hash(123 as u64) != (123 as u64) || HashI32.hash(9) != (9 as u64) {
+		io_println("hash integer failed");
+		return 1;
+	}
+	if HashBool.hash(true) != (1 as u64) || HashBool.hash(false) != (0 as u64) {
+		io_println("hash bool failed");
+		return 1;
+	}
+	if math_abs_i32(-5) != 5 || math_min_i32(3, -2) != -2 || math_max_i32(3, -2) != 3 {
+		io_println("math i32 failed");
+		return 1;
+	}
+	if math_clamp_i32(15, 0, 10) != 10 || math_clamp_i32(-1, 0, 10) != 0 {
+		io_println("math clamp failed");
+		return 1;
+	}
+	if math_abs_i64(-9 as i64) != (9 as i64) || math_min_i64(2 as i64, 5 as i64) != (2 as i64) {
+		io_println("math i64 failed");
+		return 1;
+	}
+	if math_max_u64(2 as u64, 5 as u64) != (5 as u64) || math_min_u64(2 as u64, 5 as u64) != (2 as u64) {
+		io_println("math u64 failed");
+		return 1;
+	}
+	if math_abs_f64(-2.5) != 2.5 || math_min_f64(1.5, 2.5) != 1.5 || math_max_f64(1.5, 2.5) != 2.5 {
+		io_println("math f64 failed");
+		return 1;
+	}
+	io_println("traits+math ok");
+	return 0;
+}

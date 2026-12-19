@@ -1,0 +1,12 @@
+// Direct module imports pull in their own dependencies automatically.
+import "std/vec.chi";
+import "std/fmt.chi";
+
+main :: fun () i32 {
+	v :: VecI32.new();
+	VecI32.push(@v, 123);
+	println_i32(^VecI32.get(@v, 0 as u64));
+	VecI32.free(@v);
+	io_println("direct ok");
+	return 0;
+}

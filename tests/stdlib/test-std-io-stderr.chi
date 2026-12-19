@@ -1,0 +1,11 @@
+// std.io stdout/stderr streams and Writer implementations.
+import "std/io.chi";
+
+main :: fun () i32 {
+	io_print("out ok\n");
+	io_eprintln("err ok");
+	StderrWriter.write_bytes("tail", 4 as u64);
+	io_putc(33 as u8);
+	io_newline();
+	return 0;
+}

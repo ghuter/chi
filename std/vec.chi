@@ -1,0 +1,118 @@
+// std.vec: a growable contiguous vector monomorphized for each element type.
+//
+// `Vec[T]` is a generic signature and `SVec` is its reusable skeleton.
+// `VecI32` and `VecU64` are ready-made definitions; user code can define its
+// own specialized vector for structs or enums:
+//
+//   PointVec :: define SVec [Point];
+//   v :: PointVec.new();
+//   PointVec.push(@v, Point { x: 1, y: 2 });
+//   p := (^PointVec.get(@v, 0));
+//   PointVec.free(@v);
+//
+// Elements are stored by value using `sizeof(T)`. `pop` requires a non-empty
+// vector; `get` returns a pointer to the element (null when out of bounds).
+
+import "mem.chi";
+
+pub Vec :: signature [T] {
+	Buf :: struct {
+		data: ^T;
+		len: u64;
+		cap: u64;
+	}
+
+	new :: fun () Buf;
+	with_capacity :: fun (capacity: u64) Buf;
+	free :: fun (v: ^Buf);
+	len :: fun (v: ^Buf) u64;
+	capacity :: fun (v: ^Buf) u64;
+	push :: fun (v: ^Buf, value: T) bool;
+	pop :: fun (v: ^Buf) T;
+	get :: fun (v: ^Buf, index: u64) ^T;
+	set :: fun (v: ^Buf, index: u64, value: T) bool;
+	clear :: fun (v: ^Buf);
+}
+
+pub SVec :: skeleton Vec {
+	new :: fun () Buf {
+		return Buf { data: 0 as ^T, len: 0 as u64, cap: 0 as u64 };
+	}
+
+	with_capacity :: fun (capacity: u64) Buf {
+		if capacity == (0 as u64) {
+			return Buf { data: 0 as ^T, len: 0 as u64, cap: 0 as u64 };
+		}
+		ptr := (mem_alloc(capacity * sizeof(T))) as ^T;
+		if ptr == (0 as ^T) {
+			return Buf { data: 0 as ^T, len: 0 as u64, cap: 0 as u64 };
+		}
+		return Buf { data: ptr, len: 0 as u64, cap: capacity };
+	}
+
+	free :: fun (v: ^Buf) {
+		if (^v).data != (0 as ^T) {
+			mem_free((^v).data as ^u8);
+		}
+		(^v).data = 0 as ^T;
+		(^v).len = 0 as u64;
+		(^v).cap = 0 as u64;
+	}
+
+	len :: fun (v: ^Buf) u64 {
+		return (^v).len;
+	}
+
+	capacity :: fun (v: ^Buf) u64 {
+		return (^v).cap;
+	}
+
+	push :: fun (v: ^Buf, value: T) bool {
+		if (^v).len == (^v).cap {
+			newcap := (^v).cap * (2 as u64);
+			if newcap < (8 as u64) {
+				newcap = 8 as u64;
+			}
+			ptr := (mem_realloc((^v).data as ^u8, newcap * sizeof(T))) as ^T;
+			if ptr == (0 as ^T) {
+				return false;
+			}
+			(^v).data = ptr;
+			(^v).cap = newcap;
+		}
+		data := (^v).data;
+		data[(^v).len] = value;
+		(^v).len += (1 as u64);
+		return true;
+	}
+
+	pop :: fun (v: ^Buf) T {
+		(^v).len -= (1 as u64);
+		data := (^v).data;
+		return data[(^v).len];
+	}
+
+	get :: fun (v: ^Buf, index: u64) ^T {
+		if index >= (^v).len {
+			return 0 as ^T;
+		}
+		data := (^v).data;
+		return @data[index];
+	}
+
+	set :: fun (v: ^Buf, index: u64, value: T) bool {
+		if index >= (^v).len {
+			return false;
+		}
+		data := (^v).data;
+		data[index] = value;
+		return true;
+	}
+
+	clear :: fun (v: ^Buf) {
+		(^v).len = 0 as u64;
+	}
+}
+
+pub VecI32 :: define SVec [i32];
+pub VecU64 :: define SVec [u64];

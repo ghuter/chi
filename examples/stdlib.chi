@@ -1,0 +1,68 @@
+// Basic standard library tour: import "std/prelude.chi" brings in memory,
+// C strings, I/O, StrBuf, Display/Show, generic Vec[T], core traits and math.
+import "std/prelude.chi";
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+// A user type can plug into generic formatting with a Display impl...
+PointDisplay :: impl Display [Point] {
+	format :: fun (out: ^StrBuf, value: Point) {
+		sb_append(out, "(");
+		sb_append_i32(out, value.x);
+		sb_append(out, ", ");
+		sb_append_i32(out, value.y);
+		sb_append(out, ")");
+	}
+}
+
+// ...and a Definition pairs it with a Writer (here stdout).
+PointShow :: define SShow [Point] (D: PointDisplay, W: StdoutWriter);
+
+// A concrete vector specialization for the user struct.
+PointVec :: define SVec [Point];
+
+main :: fun () i32 {
+	io_println("std prelude demo");
+
+	answer := 40 + 2;
+	io_print("answer: ");
+	println_i32(answer);
+
+	values := VecI32.new();
+	sum : i32 = 0;
+	i : i32 = 1;
+	while i <= 5 {
+		VecI32.push(@values, i);
+		sum += i;
+		i += 1;
+	}
+	io_print("sum: ");
+	println_i32(sum);
+	VecI32.free(@values);
+
+	points := PointVec.new();
+	PointVec.push(@points, Point { x: 1, y: 2 });
+	PointVec.push(@points, Point { x: 3, y: 4 });
+	top := PointVec.pop(@points);
+	io_print("point: ");
+	PointShow.println(top);
+	PointVec.free(@points);
+
+	joined := str_concat("Chi ", "std");
+	io_print("join: ");
+	io_println(joined);
+	mem_free(joined);
+
+	buf := sb_new(8 as u64);
+	sb_append(@buf, "n=");
+	sb_append_i32(@buf, -7);
+	io_print("buf: ");
+	io_println(sb_str(@buf));
+	sb_free(@buf);
+
+	io_println("stdlib ok");
+	return 0;
+}

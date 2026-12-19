@@ -1,0 +1,105 @@
+// std.mem and std.str: allocation, raw memory and C strings.
+import "std/prelude.chi";
+
+main :: fun () i32 {
+	buf := mem_alloc(8 as u64);
+	if buf == (0 as ^u8) {
+		io_println("alloc failed");
+		return 1;
+	}
+	mem_set(buf, 42 as u8, 8 as u64);
+	i : u64 = 0;
+	while i < (8 as u64) {
+		if buf[i] != (42 as u8) {
+			io_println("mem_set failed");
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	i = 0;
+	while i < (8 as u64) {
+		buf[i] = i as u8;
+		i += (1 as u64);
+	}
+	mem_move(@buf[2], @buf[0], 4 as u64);
+	if buf[0] != (0 as u8) || buf[1] != (1 as u8) || buf[2] != (0 as u8)
+		|| buf[3] != (1 as u8) || buf[4] != (2 as u8) || buf[5] != (3 as u8)
+		|| buf[6] != (6 as u8) || buf[7] != (7 as u8) {
+		io_println("mem_move failed");
+		return 1;
+	}
+	src := mem_alloc(4 as u64);
+	mem_set(src, 9 as u8, 4 as u64);
+	if mem_cmp(buf, src, 4 as u64) == 0 {
+		io_println("mem_cmp failed");
+		return 1;
+	}
+	mem_copy(buf, src, 4 as u64);
+	if mem_cmp(buf, src, 4 as u64) != 0 {
+		io_println("mem_copy failed");
+		return 1;
+	}
+	mem_zero(buf, 8 as u64);
+	if buf[0] != (0 as u8) || buf[7] != (0 as u8) {
+		io_println("mem_zero failed");
+		return 1;
+	}
+	mem_free(src);
+	mem_free(buf);
+
+	if str_len("hello") != (5 as u64) || !str_is_empty("") || str_is_empty("x") {
+		io_println("str_len failed");
+		return 1;
+	}
+	if !str_eq("same", "same") || str_eq("same", "other") {
+		io_println("str_eq failed");
+		return 1;
+	}
+	if str_cmp("abc", "abd") != -1 || str_cmp("abc", "abc") != 0 || str_cmp("abd", "abc") != 1 {
+		io_println("str_cmp failed");
+		return 1;
+	}
+	if str_cmp("abc", "abcd") != -1 || str_cmp("abcd", "abc") != 1 {
+		io_println("str_cmp prefix failed");
+		return 1;
+	}
+	dst := mem_alloc(8 as u64);
+	copied := str_copy(dst, 4 as u64, "abcdef");
+	if copied != (3 as u64) || !str_eq(dst, "abc") {
+		io_println("str_copy failed");
+		return 1;
+	}
+	mem_free(dst);
+
+	dup := str_dup("dup");
+	if !str_eq(dup, "dup") {
+		io_println("str_dup failed");
+		return 1;
+	}
+	mem_free(dup);
+
+	joined := str_concat("foo", "bar");
+	if !str_eq(joined, "foobar") || str_len(joined) != (6 as u64) {
+		io_println("str_concat failed");
+		return 1;
+	}
+	if str_find_byte(joined, 98 as u8) != (3 as i64) {
+		io_println("str_find_byte failed");
+		return 1;
+	}
+	if str_find_byte(joined, 122 as u8) != -1 || str_find_byte(joined, 0 as u8) != -1 {
+		io_println("str_find_byte missing failed");
+		return 1;
+	}
+	if !str_starts_with(joined, "foo") || str_starts_with(joined, "bar") {
+		io_println("str_starts_with failed");
+		return 1;
+	}
+	if !str_ends_with(joined, "bar") || str_ends_with(joined, "foo") {
+		io_println("str_ends_with failed");
+		return 1;
+	}
+	mem_free(joined);
+	io_println("mem+str ok");
+	return 0;
+}

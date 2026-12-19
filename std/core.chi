@@ -1,0 +1,95 @@
+// std.core: basic generic traits and implementations for common scalar
+// types.
+//
+// These signatures are module traits: pass an implementation as a module
+// parameter, e.g. `(E: Eq[T])`. User structs and enums can provide their own
+// implementations and benefit from the same generic code.
+
+import "str.chi";
+
+pub Eq :: signature [T] {
+	equal :: fun (a: T, b: T) bool;
+}
+
+pub Clone :: signature [T] {
+	clone :: fun (value: T) T;
+}
+
+pub Hash :: signature [T] {
+	hash :: fun (value: T) u64;
+}
+
+pub EqI32 :: impl Eq [i32] {
+	equal :: fun (a: i32, b: i32) bool {
+		return a == b;
+	}
+}
+
+pub EqU64 :: impl Eq [u64] {
+	equal :: fun (a: u64, b: u64) bool {
+		return a == b;
+	}
+}
+
+pub EqBool :: impl Eq [bool] {
+	equal :: fun (a: bool, b: bool) bool {
+		return a == b;
+	}
+}
+
+pub EqU8 :: impl Eq [u8] {
+	equal :: fun (a: u8, b: u8) bool {
+		return a == b;
+	}
+}
+
+pub CloneI32 :: impl Clone [i32] {
+	clone :: fun (value: i32) i32 {
+		return value;
+	}
+}
+
+pub CloneU64 :: impl Clone [u64] {
+	clone :: fun (value: u64) u64 {
+		return value;
+	}
+}
+
+pub CloneBool :: impl Clone [bool] {
+	clone :: fun (value: bool) bool {
+		return value;
+	}
+}
+
+pub CloneU8 :: impl Clone [u8] {
+	clone :: fun (value: u8) u8 {
+		return value;
+	}
+}
+
+pub HashI32 :: impl Hash [i32] {
+	hash :: fun (value: i32) u64 {
+		return value as u64;
+	}
+}
+
+pub HashU64 :: impl Hash [u64] {
+	hash :: fun (value: u64) u64 {
+		return value;
+	}
+}
+
+pub HashBool :: impl Hash [bool] {
+	hash :: fun (value: bool) u64 {
+		if value {
+			return 1 as u64;
+		}
+		return 0 as u64;
+	}
+}
+
+pub HashU8 :: impl Hash [u8] {
+	hash :: fun (value: u8) u64 {
+		return value as u64;
+	}
+}

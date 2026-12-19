@@ -1,0 +1,90 @@
+// std.vec: generic Vec[T] specialized for i32, u64 and a user struct.
+import "std/prelude.chi";
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+PointVec :: define SVec [Point];
+
+main :: fun () i32 {
+	v := VecI32.new();
+	if VecI32.len(@v) != (0 as u64) || VecI32.capacity(@v) != (0 as u64) {
+		io_println("initial vec failed");
+		return 1;
+	}
+	i : i32 = 0;
+	while i < 10 {
+		if !VecI32.push(@v, i * i) {
+			io_println("push failed");
+			return 1;
+		}
+		i += 1;
+	}
+	if VecI32.len(@v) != (10 as u64) || VecI32.capacity(@v) < (10 as u64) {
+		io_println("growth failed");
+		return 1;
+	}
+	if (^VecI32.get(@v, 5 as u64)) != 25 {
+		io_println("get failed");
+		return 1;
+	}
+	if !VecI32.set(@v, 5 as u64, -5) || (^VecI32.get(@v, 5 as u64)) != -5 {
+		io_println("set failed");
+		return 1;
+	}
+	if VecI32.get(@v, 10 as u64) != (0 as ^i32) || VecI32.set(@v, 10 as u64, 1) {
+		io_println("bounds failed");
+		return 1;
+	}
+	if VecI32.pop(@v) != 81 || VecI32.len(@v) != (9 as u64) {
+		io_println("pop failed");
+		return 1;
+	}
+	VecI32.clear(@v);
+	if VecI32.len(@v) != (0 as u64) {
+		io_println("clear failed");
+		return 1;
+	}
+	VecI32.free(@v);
+
+	w := VecU64.with_capacity(4 as u64);
+	if VecU64.capacity(@w) != (4 as u64) {
+		io_println("with_capacity failed");
+		return 1;
+	}
+	big : u64 = 18446744073709551615 as u64;
+	if !VecU64.push(@w, big) || VecU64.pop(@w) != big {
+		io_println("u64 vec failed");
+		return 1;
+	}
+	VecU64.free(@w);
+
+	pv := PointVec.new();
+	p1 :: Point { x: 1, y: 2 };
+	p2 :: Point { x: 3, y: 4 };
+	p3 :: Point { x: 5, y: 6 };
+	if !PointVec.push(@pv, p1) || !PointVec.push(@pv, p2) || !PointVec.push(@pv, p3) {
+		io_println("point push failed");
+		return 1;
+	}
+	got := (^PointVec.get(@pv, 1 as u64));
+	if got.x != 3 || got.y != 4 {
+		io_println("point get failed");
+		return 1;
+	}
+	p4 :: Point { x: 9, y: 10 };
+	if !PointVec.set(@pv, 1 as u64, p4) {
+		io_println("point set failed");
+		return 1;
+	}
+	top := PointVec.pop(@pv);
+	if top.x != 5 || top.y != 6 || PointVec.len(@pv) != (2 as u64) {
+		io_println("point pop failed");
+		return 1;
+	}
+	PointVec.free(@pv);
+	io_println("vec ok");
+	return 0;
+}

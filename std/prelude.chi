@@ -1,0 +1,12 @@
+// std.prelude: convenience umbrella importing the basic standard library.
+// All public symbols of the imported modules become available.
+//
+//   import "std/prelude.chi";
+
+import "core.chi";
+import "mem.chi";
+import "str.chi";
+import "io.chi";
+import "fmt.chi";
+import "math.chi";
+import "vec.chi";

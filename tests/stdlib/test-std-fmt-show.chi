@@ -1,0 +1,84 @@
+// std.fmt/std.io: StrBuf, Display, Show and formatted printing.
+import "std/prelude.chi";
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+PointDisplay :: impl Display [Point] {
+	format :: fun (out: ^StrBuf, value: Point) {
+		sb_append(out, "(");
+		sb_append_i32(out, value.x);
+		sb_append(out, ",");
+		sb_append_i32(out, value.y);
+		sb_append(out, ")");
+	}
+}
+
+PointShow :: define SShow [Point] (D: PointDisplay, W: StdoutWriter);
+
+main :: fun () i32 {
+	io_print("io says: ");
+	io_println("hello");
+	print_i32(0);
+	io_newline();
+	println_i32(-123456);
+	println_i64(-9000000000 as i64);
+	println_u32(4000000000 as u32);
+	println_u64(18446744073709551615 as u64);
+	println_bool(true);
+	println_bool(false);
+	print_bool(true);
+	io_print(" ");
+	println_bool(false);
+
+	buf := sb_new(1 as u64);
+	if sb_capacity(@buf) < (16 as u64) {
+		io_println("capacity failed");
+		return 1;
+	}
+	sb_append(@buf, "n=");
+	sb_append_i32(@buf, -42);
+	sb_push(@buf, 33 as u8);
+	if sb_len(@buf) != (6 as u64) || !str_eq(sb_str(@buf), "n=-42!") {
+		io_println("builder failed");
+		return 1;
+	}
+	io_println(sb_str(@buf));
+	owned := sb_dup(@buf);
+	if !str_eq(owned, "n=-42!") {
+		io_println("sb_dup failed");
+		return 1;
+	}
+	mem_free(owned);
+	sb_clear(@buf);
+	if sb_len(@buf) != (0 as u64) || !str_eq(sb_str(@buf), "") {
+		io_println("sb_clear failed");
+		return 1;
+	}
+	sb_free(@buf);
+
+	b2 := sb_from_str("abc");
+	sb_append(@b2, "def");
+	if !str_eq(sb_str(@b2), "abcdef") {
+		io_println("sb_from_str failed");
+		return 1;
+	}
+	sb_append_bool(@b2, true);
+	if !str_eq(sb_str(@b2), "abcdeftrue") {
+		io_println("append_bool failed");
+		return 1;
+	}
+	sb_free(@b2);
+
+	PointShow.println(Point { x: 7, y: -8 });
+	text := PointShow.to_str(Point { x: 1, y: 2 });
+	io_println(text);
+	mem_free(text);
+	num := ShowI32.to_str(99);
+	io_println(num);
+	mem_free(num);
+	io_println("fmt+show ok");
+	return 0;
+}

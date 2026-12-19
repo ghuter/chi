@@ -1,0 +1,88 @@
+// std.math: small scalar helpers for integers and floats.
+
+pub math_abs_i32 :: fun (value: i32) i32 {
+	if value < 0 {
+		return -value;
+	}
+	return value;
+}
+
+pub math_min_i32 :: fun (a: i32, b: i32) i32 {
+	if a < b {
+		return a;
+	}
+	return b;
+}
+
+pub math_max_i32 :: fun (a: i32, b: i32) i32 {
+	if a > b {
+		return a;
+	}
+	return b;
+}
+
+pub math_clamp_i32 :: fun (value: i32, low: i32, high: i32) i32 {
+	if value < low {
+		return low;
+	}
+	if value > high {
+		return high;
+	}
+	return value;
+}
+
+pub math_abs_i64 :: fun (value: i64) i64 {
+	if value < 0 {
+		return -value;
+	}
+	return value;
+}
+
+pub math_min_i64 :: fun (a: i64, b: i64) i64 {
+	if a < b {
+		return a;
+	}
+	return b;
+}
+
+pub math_max_i64 :: fun (a: i64, b: i64) i64 {
+	if a > b {
+		return a;
+	}
+	return b;
+}
+
+pub math_min_u64 :: fun (a: u64, b: u64) u64 {
+	if a < b {
+		return a;
+	}
+	return b;
+}
+
+pub math_max_u64 :: fun (a: u64, b: u64) u64 {
+	if a > b {
+		return a;
+	}
+	return b;
+}
+
+pub math_abs_f64 :: fun (value: f64) f64 {
+	if value < 0.0 {
+		return -value;
+	}
+	return value;
+}
+
+pub math_min_f64 :: fun (a: f64, b: f64) f64 {
+	if a < b {
+		return a;
+	}
+	return b;
+}
+
+pub math_max_f64 :: fun (a: f64, b: f64) f64 {
+	if a > b {
+		return a;
+	}
+	return b;
+}

@@ -80,7 +80,10 @@ e2e: $(BIN)
 feature-test: $(BIN)
 	sh tests/planned/run.sh ./chic
 
-check: tests runtime-test e2e feature-test
+stdlib-test: $(BIN)
+	sh tests/e2e.sh ./chic tests/stdlib
+
+check: tests runtime-test e2e feature-test stdlib-test
 
 rebuild-test:
 	sh tests/build-test.sh ./lexer tests/tests-lexer
@@ -88,4 +91,4 @@ rebuild-test:
 	sh tests/build-test.sh ./analyzer tests/tests-analyzer
 	sh tests/build-test.sh ./gen tests/tests-c0gen
 
-.PHONY: all clean format rebuild-test tests runtime-test e2e feature-test check
+.PHONY: all clean format rebuild-test tests runtime-test e2e feature-test stdlib-test check

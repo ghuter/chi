@@ -1,0 +1,78 @@
+// std.io: unbuffered write access to standard output and standard error,
+// plus the `Writer` signature for generic output code.
+
+write :: fun (fd: i32, data: ^u8, count: u64) i64;
+strlen :: fun (text: ^u8) u64;
+
+write_fd :: fun (fd: i32, data: ^u8, count: u64) i64 {
+	return write(fd, data, count);
+}
+
+// Write a NUL-terminated string to stdout without a trailing newline.
+pub io_print :: fun (text: ^u8) i64 {
+	if text == (0 as ^u8) {
+		return -1 as i64;
+	}
+	return write_fd(1, text, strlen(text));
+}
+
+// Write a NUL-terminated string followed by a newline to stdout.
+pub io_println :: fun (text: ^u8) i64 {
+	written := io_print(text);
+	return written + write_fd(1, "\n", 1 as u64);
+}
+
+// Write a NUL-terminated string to stderr without a trailing newline.
+pub io_eprint :: fun (text: ^u8) i64 {
+	if text == (0 as ^u8) {
+		return -1 as i64;
+	}
+	return write_fd(2, text, strlen(text));
+}
+
+// Write a NUL-terminated string followed by a newline to stderr.
+pub io_eprintln :: fun (text: ^u8) i64 {
+	written := io_eprint(text);
+	return written + write_fd(2, "\n", 1 as u64);
+}
+
+// Write one byte to stdout.
+pub io_putc :: fun (ch: u8) i64 {
+	c := ch;
+	return write_fd(1, @c, 1 as u64);
+}
+
+// Write one byte to stderr.
+pub io_eputc :: fun (ch: u8) i64 {
+	c := ch;
+	return write_fd(2, @c, 1 as u64);
+}
+
+// Write a newline to stdout.
+pub io_newline :: fun () i64 {
+	return write_fd(1, "\n", 1 as u64);
+}
+
+// Output sink used by generic formatting code.
+pub Writer :: signature {
+	write_bytes :: fun (data: ^u8, len: u64) i64;
+	flush :: fun () i32;
+}
+
+pub StdoutWriter :: impl Writer {
+	write_bytes :: fun (data: ^u8, len: u64) i64 {
+		return write_fd(1, data, len);
+	}
+	flush :: fun () i32 {
+		return 0;
+	}
+}
+
+pub StderrWriter :: impl Writer {
+	write_bytes :: fun (data: ^u8, len: u64) i64 {
+		return write_fd(2, data, len);
+	}
+	flush :: fun () i32 {
+		return 0;
+	}
+}

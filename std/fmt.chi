@@ -1,0 +1,303 @@
+// std.fmt: string builder, display traits and formatted printing.
+//
+// `StrBuf` is a growable NUL-terminated byte buffer. `Display[T]` is a
+// generic trait that formats a value into a `StrBuf`; `Show[T]` turns a
+// `Display[T]` and a `Writer` into print/println/to_str operations. The
+// concrete `ShowI32`, `ShowU64`, ... modules and `print_i32`, ... helpers
+// cover the common scalar types, while user types can provide their own
+// `impl Display [MyType]` and `define SShow [MyType]`.
+
+import "mem.chi";
+import "str.chi";
+import "io.chi";
+
+pub StrBuf :: struct {
+	data: ^u8;
+	len: u64;
+	cap: u64;
+}
+
+// Create a builder with at least `initial_cap` bytes of capacity. The
+// actual capacity is rounded up to at least 16 bytes.
+pub sb_new :: fun (initial_cap: u64) StrBuf {
+	want := initial_cap;
+	if want < (16 as u64) {
+		want = 16 as u64;
+	}
+	ptr := mem_alloc(want);
+	buf : StrBuf = StrBuf { data: ptr, len: 0 as u64, cap: want };
+	if ptr == (0 as ^u8) {
+		buf.cap = 0 as u64;
+	} else {
+		ptr[0] = 0 as u8;
+	}
+	return buf;
+}
+
+// Create a builder initialized with a copy of `text`.
+pub sb_from_str :: fun (text: ^u8) StrBuf {
+	n := str_len(text);
+	buf := sb_new(n + (1 as u64));
+	sb_append_bytes(@buf, text, n);
+	return buf;
+}
+
+// Release the builder storage. The builder is reset to the empty state.
+pub sb_free :: fun (buf: ^StrBuf) {
+	if (^buf).data != (0 as ^u8) {
+		mem_free((^buf).data);
+	}
+	(^buf).data = 0 as ^u8;
+	(^buf).len = 0 as u64;
+	(^buf).cap = 0 as u64;
+}
+
+// Reset the contents to the empty string while keeping capacity.
+pub sb_clear :: fun (buf: ^StrBuf) {
+	(^buf).len = 0 as u64;
+	if (^buf).data != (0 as ^u8) {
+		(^buf).data[0] = 0 as u8;
+	}
+}
+
+pub sb_len :: fun (buf: ^StrBuf) u64 {
+	return (^buf).len;
+}
+
+pub sb_capacity :: fun (buf: ^StrBuf) u64 {
+	return (^buf).cap;
+}
+
+// Borrowed NUL-terminated view of the contents; valid until the builder
+// is modified or freed. Never null (an empty literal is returned if the
+// builder has no storage).
+pub sb_str :: fun (buf: ^StrBuf) ^u8 {
+	if (^buf).data == (0 as ^u8) {
+		return "";
+	}
+	return (^buf).data;
+}
+
+// Ensure space for `additional` more bytes plus the terminator.
+pub sb_reserve :: fun (buf: ^StrBuf, additional: u64) bool {
+	need := (^buf).len + additional + (1 as u64);
+	if (^buf).cap >= need {
+		return true;
+	}
+	newcap := (^buf).cap;
+	if newcap < (16 as u64) {
+		newcap = 16 as u64;
+	}
+	while newcap < need {
+		newcap = newcap * (2 as u64);
+	}
+	ptr := mem_realloc((^buf).data, newcap);
+	if ptr == (0 as ^u8) {
+		return false;
+	}
+	(^buf).data = ptr;
+	(^buf).cap = newcap;
+	if (^buf).len == (0 as u64) {
+		ptr[0] = 0 as u8;
+	}
+	return true;
+}
+
+// Append one byte.
+pub sb_push :: fun (buf: ^StrBuf, ch: u8) bool {
+	if !sb_reserve(buf, 1 as u64) {
+		return false;
+	}
+	data := (^buf).data;
+	data[(^buf).len] = ch;
+	(^buf).len += (1 as u64);
+	data[(^buf).len] = 0 as u8;
+	return true;
+}
+
+// Append `count` raw bytes and terminate.
+pub sb_append_bytes :: fun (buf: ^StrBuf, bytes: ^u8, count: u64) bool {
+	if count == (0 as u64) {
+		return true;
+	}
+	if bytes == (0 as ^u8) {
+		return false;
+	}
+	if !sb_reserve(buf, count) {
+		return false;
+	}
+	data := (^buf).data;
+	base := (^buf).len;
+	i : u64 = 0;
+	while i < count {
+		data[base + i] = bytes[i];
+		i += (1 as u64);
+	}
+	(^buf).len = base + count;
+	data[(^buf).len] = 0 as u8;
+	return true;
+}
+
+// Append a NUL-terminated string.
+pub sb_append :: fun (buf: ^StrBuf, text: ^u8) bool {
+	if text == (0 as ^u8) {
+		return false;
+	}
+	return sb_append_bytes(buf, text, str_len(text));
+}
+
+// Append the decimal representation of an unsigned 64-bit integer.
+pub sb_append_u64 :: fun (buf: ^StrBuf, value: u64) bool {
+	if value >= (10 as u64) {
+		if !sb_append_u64(buf, value / (10 as u64)) {
+			return false;
+		}
+	}
+	digit := (value % (10 as u64)) as u8;
+	return sb_push(buf, (digit + (48 as u8)) as u8);
+}
+
+// Append the decimal representation of a signed 64-bit integer.
+pub sb_append_i64 :: fun (buf: ^StrBuf, value: i64) bool {
+	if value < (0 as i64) {
+		if !sb_push(buf, 45 as u8) {
+			return false;
+		}
+		mag := -(value + (1 as i64)) + (1 as i64);
+		return sb_append_u64(buf, mag as u64);
+	}
+	return sb_append_u64(buf, value as u64);
+}
+
+pub sb_append_i32 :: fun (buf: ^StrBuf, value: i32) bool {
+	return sb_append_i64(buf, value as i64);
+}
+
+pub sb_append_u32 :: fun (buf: ^StrBuf, value: u32) bool {
+	return sb_append_u64(buf, value as u64);
+}
+
+pub sb_append_bool :: fun (buf: ^StrBuf, value: bool) bool {
+	if value {
+		return sb_append(buf, "true");
+	}
+	return sb_append(buf, "false");
+}
+
+// Allocate an owned copy of the current contents.
+pub sb_dup :: fun (buf: ^StrBuf) ^u8 {
+	return str_dup(sb_str(buf));
+}
+
+// Generic formatting trait: write a textual form of `value` into `out`.
+pub Display :: signature [T] {
+	format :: fun (out: ^StrBuf, value: T);
+}
+
+pub DisplayI32 :: impl Display [i32] {
+	format :: fun (out: ^StrBuf, value: i32) {
+		sb_append_i32(out, value);
+	}
+}
+
+pub DisplayI64 :: impl Display [i64] {
+	format :: fun (out: ^StrBuf, value: i64) {
+		sb_append_i64(out, value);
+	}
+}
+
+pub DisplayU32 :: impl Display [u32] {
+	format :: fun (out: ^StrBuf, value: u32) {
+		sb_append_u32(out, value);
+	}
+}
+
+pub DisplayU64 :: impl Display [u64] {
+	format :: fun (out: ^StrBuf, value: u64) {
+		sb_append_u64(out, value);
+	}
+}
+
+pub DisplayBool :: impl Display [bool] {
+	format :: fun (out: ^StrBuf, value: bool) {
+		sb_append_bool(out, value);
+	}
+}
+
+// Generic display module: pairs a `Display[T]` with a `Writer`.
+pub Show :: signature [T] (D: Display[T], W: Writer) {
+	print :: fun (value: T);
+	println :: fun (value: T);
+	to_str :: fun (value: T) ^u8;
+}
+
+pub SShow :: skeleton Show {
+	print :: fun (value: T) {
+		buf :: sb_new(32 as u64);
+		D.format(@buf, value);
+		W.write_bytes(sb_str(@buf), sb_len(@buf));
+		sb_free(@buf);
+	}
+
+	println :: fun (value: T) {
+		buf :: sb_new(32 as u64);
+		D.format(@buf, value);
+		sb_push(@buf, 10 as u8);
+		W.write_bytes(sb_str(@buf), sb_len(@buf));
+		sb_free(@buf);
+	}
+
+	to_str :: fun (value: T) ^u8 {
+		buf :: sb_new(32 as u64);
+		D.format(@buf, value);
+		text := sb_dup(@buf);
+		sb_free(@buf);
+		return text;
+	}
+}
+
+pub ShowI32 :: define SShow [i32] (D: DisplayI32, W: StdoutWriter);
+pub ShowI64 :: define SShow [i64] (D: DisplayI64, W: StdoutWriter);
+pub ShowU32 :: define SShow [u32] (D: DisplayU32, W: StdoutWriter);
+pub ShowU64 :: define SShow [u64] (D: DisplayU64, W: StdoutWriter);
+pub ShowBool :: define SShow [bool] (D: DisplayBool, W: StdoutWriter);
+
+pub print_i32 :: fun (value: i32) {
+	ShowI32.print(value);
+}
+
+pub println_i32 :: fun (value: i32) {
+	ShowI32.println(value);
+}
+
+pub print_i64 :: fun (value: i64) {
+	ShowI64.print(value);
+}
+
+pub println_i64 :: fun (value: i64) {
+	ShowI64.println(value);
+}
+
+pub print_u32 :: fun (value: u32) {
+	ShowU32.print(value);
+}
+
+pub println_u32 :: fun (value: u32) {
+	ShowU32.println(value);
+}
+
+pub print_u64 :: fun (value: u64) {
+	ShowU64.print(value);
+}
+
+pub println_u64 :: fun (value: u64) {
+	ShowU64.println(value);
+}
+
+pub print_bool :: fun (value: bool) {
+	ShowBool.print(value);
+}
+
+pub println_bool :: fun (value: bool) {
+	ShowBool.println(value);
+}

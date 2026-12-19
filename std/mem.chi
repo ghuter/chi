@@ -1,0 +1,54 @@
+// std.mem: allocation and raw memory operations.
+//
+// Small wrappers over the C library entry points so that programs do not
+// have to redeclare them. Addresses are byte pointers (`^u8`); cast to a
+// typed pointer with `as` when storing values.
+
+malloc :: fun (size: u64) ^u8;
+realloc :: fun (ptr: ^u8, size: u64) ^u8;
+free :: fun (ptr: ^u8);
+memcpy :: fun (dst: ^u8, src: ^u8, count: u64) ^u8;
+memmove :: fun (dst: ^u8, src: ^u8, count: u64) ^u8;
+memset :: fun (dst: ^u8, value: i32, count: u64) ^u8;
+memcmp :: fun (a: ^u8, b: ^u8, count: u64) i32;
+
+// Allocate `size` bytes. The result is null on failure.
+pub mem_alloc :: fun (size: u64) ^u8 {
+	return malloc(size);
+}
+
+// Resize an allocation, preserving its contents up to the smaller size.
+// A null pointer acts like `mem_alloc`.
+pub mem_realloc :: fun (ptr: ^u8, size: u64) ^u8 {
+	return realloc(ptr, size);
+}
+
+// Release an allocation. A null pointer is accepted.
+pub mem_free :: fun (ptr: ^u8) {
+	free(ptr);
+}
+
+// Copy `count` non-overlapping bytes from `src` to `dst`.
+pub mem_copy :: fun (dst: ^u8, src: ^u8, count: u64) {
+	memcpy(dst, src, count);
+}
+
+// Copy `count` bytes, allowing `dst` and `src` to overlap.
+pub mem_move :: fun (dst: ^u8, src: ^u8, count: u64) {
+	memmove(dst, src, count);
+}
+
+// Fill `count` bytes with the low byte of `value`.
+pub mem_set :: fun (dst: ^u8, value: u8, count: u64) {
+	memset(dst, value as i32, count);
+}
+
+// Zero `count` bytes.
+pub mem_zero :: fun (dst: ^u8, count: u64) {
+	memset(dst, 0, count);
+}
+
+// Byte-wise comparison: negative, zero or positive like `memcmp`.
+pub mem_cmp :: fun (a: ^u8, b: ^u8, count: u64) i32 {
+	return memcmp(a, b, count);
+}
