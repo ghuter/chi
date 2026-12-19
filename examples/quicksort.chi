@@ -1,54 +1,101 @@
-// Quicksort in Chi, using the standard library.
+// Generic, monomorphized Quicksort in Chi.
 //
-// The data lives in a `VecI32` (a monomorphized `Vec[i32]` from std/vec.chi).
-// `values.data` is the vector's contiguous `^i32` buffer; pointer subscripting
-// (`values[i]`) gives indexed reads and writes for the in-place sort. Output
-// uses std/io and std/fmt instead of calling C functions directly.
+// Chi has no generic top-level functions; reusable generic code is written as
+// a generic signature + skeleton and instantiated with `define`, as the
+// standard library does for Vec/Display/Show. `Sort[T]` takes a comparison
+// module `C: Compare[T]` and works by value on any contiguous `^T` buffer.
+// `I32Sort` and `U64Sort` are two concrete instantiations of the same
+// skeleton; the generator specializes the structs, vtable, bundle and
+// functions for each type.
 import "std/prelude.chi";
 
-// Swap two i32 values through their addresses.
-swap :: fun (a: ^i32, b: ^i32) {
-	tmp :: ^a;
-	^a = ^b;
-	^b = tmp;
+Compare :: signature [T] {
+	less :: fun (a: T, b: T) bool;
 }
 
-// Lomuto partition around the last element.
-partition :: fun (values: ^i32, low: i32, high: i32) i32 {
-	pivot :: values[high];
-	i := low;
-	j := low;
-	while j < high {
-		if values[j] <= pivot {
-			if i != j {
-				swap(@values[i], @values[j]);
-			}
-			i += 1;
+CompareI32 :: impl Compare [i32] {
+	less :: fun (a: i32, b: i32) bool {
+		return a < b;
+	}
+}
+
+CompareU64 :: impl Compare [u64] {
+	less :: fun (a: u64, b: u64) bool {
+		return a < b;
+	}
+}
+
+Sort :: signature [T] (C: Compare[T]) {
+	sort :: fun (values: ^T, len: u64);
+	sort_range :: fun (values: ^T, low: i32, high: i32);
+	partition :: fun (values: ^T, low: i32, high: i32) i32;
+	swap :: fun (a: ^T, b: ^T);
+}
+
+SSort :: skeleton Sort {
+	sort :: fun (values: ^T, len: u64) {
+		if len > (1 as u64) {
+			sort_range(values, 0, (len - 1) as i32);
 		}
-		j += 1;
 	}
-	if i != high {
-		swap(@values[i], @values[high]);
+
+	sort_range :: fun (values: ^T, low: i32, high: i32) {
+		if low < high {
+			p :: partition(values, low, high);
+			sort_range(values, low, p - 1);
+			sort_range(values, p + 1, high);
+		}
 	}
-	return i;
+
+	partition :: fun (values: ^T, low: i32, high: i32) i32 {
+		pivot :: values[high];
+		i := low;
+		j := low;
+		while j < high {
+			// values[j] <= pivot, without requiring <= on a bare T.
+			if !C.less(pivot, values[j]) {
+				if i != j {
+					swap(@values[i], @values[j]);
+				}
+				i += 1;
+			}
+			j += 1;
+		}
+		if i != high {
+			swap(@values[i], @values[high]);
+		}
+		return i;
+	}
+
+	swap :: fun (a: ^T, b: ^T) {
+		tmp :: ^a;
+		^a = ^b;
+		^b = tmp;
+	}
 }
 
-// Sort values[low..high] in place.
-quicksort :: fun (values: ^i32, low: i32, high: i32) {
-	if low < high {
-		p :: partition(values, low, high);
-		quicksort(values, low, p - 1);
-		quicksort(values, p + 1, high);
-	}
-}
+I32Sort :: define SSort [i32] (C: CompareI32);
+U64Sort :: define SSort [u64] (C: CompareU64);
 
-print_values :: fun (values: ^i32, n: u64) {
+print_values_i32 :: fun (values: ^i32, n: u64) {
 	i : u64 = 0;
 	while i < n {
 		if i > (0 as u64) {
-			io_putc(32 as u8); // ' '
+			io_putc(32 as u8);
 		}
 		print_i32(values[i]);
+		i += 1;
+	}
+	io_newline();
+}
+
+print_values_u64 :: fun (values: ^u64, n: u64) {
+	i : u64 = 0;
+	while i < n {
+		if i > (0 as u64) {
+			io_putc(32 as u8);
+		}
+		print_u64(values[i]);
 		i += 1;
 	}
 	io_newline();
@@ -66,30 +113,56 @@ main :: fun () i32 {
 		|| !VecI32.push(@values, 11)
 		|| !VecI32.push(@values, 8)
 		|| !VecI32.push(@values, 100) {
-		io_println("push failed");
+		io_println("i32 push failed");
 		VecI32.free(@values);
 		return 1;
 	}
 
-	io_println("before:");
-	print_values(values.data, values.len);
-
-	n : i32 = VecI32.len(@values) as i32;
-	quicksort(values.data, 0, n - 1);
-
-	io_println("after:");
-	print_values(values.data, values.len);
+	io_println("before i32:");
+	print_values_i32(values.data, values.len);
+	I32Sort.sort(values.data, values.len);
+	io_println("after i32:");
+	print_values_i32(values.data, values.len);
 
 	i : i32 = 1;
-	while i < n {
+	while i < (VecI32.len(@values) as i32) {
 		if values.data[i - 1] > values.data[i] {
-			io_println("quicksort failed");
+			io_println("i32 sort failed");
 			VecI32.free(@values);
 			return 1;
 		}
 		i += 1;
 	}
-	io_println("quicksort ok");
 	VecI32.free(@values);
+
+	uvalues := VecU64.with_capacity(5 as u64);
+	if !VecU64.push(@uvalues, 5 as u64)
+		|| !VecU64.push(@uvalues, 1 as u64)
+		|| !VecU64.push(@uvalues, 9 as u64)
+		|| !VecU64.push(@uvalues, 3 as u64)
+		|| !VecU64.push(@uvalues, 7 as u64) {
+		io_println("u64 push failed");
+		VecU64.free(@uvalues);
+		return 1;
+	}
+
+	io_println("before u64:");
+	print_values_u64(uvalues.data, uvalues.len);
+	U64Sort.sort(uvalues.data, uvalues.len);
+	io_println("after u64:");
+	print_values_u64(uvalues.data, uvalues.len);
+
+	j : i32 = 1;
+	while j < (VecU64.len(@uvalues) as i32) {
+		if uvalues.data[j - 1] > uvalues.data[j] {
+			io_println("u64 sort failed");
+			VecU64.free(@uvalues);
+			return 1;
+		}
+		j += 1;
+	}
+	VecU64.free(@uvalues);
+
+	io_println("quicksort generic ok");
 	return 0;
 }

@@ -237,6 +237,7 @@ The [examples](examples) directory contains runnable, documented programs:
 | [hashmap.chi](examples/hashmap.chi) | Generic hash map with `Hasher`/`Equals` module parameters |
 | [enums.chi](examples/enums.chi) | Enum declarations, values, casts, comparisons and struct fields |
 | [generic-values.chi](examples/generic-values.chi) | Monomorphized by-value generic cells for `i32` and a struct |
+| [quicksort.chi](examples/quicksort.chi) | Generic monomorphized Quicksort skeleton with a `Compare[T]` module parameter, instantiating for `i32` and `u64` |
 | [stdlib.chi](examples/stdlib.chi) | Standard library tour: I/O, strings, `StrBuf`, custom `Display`/`Show`, generic `Vec` |
 | [interop.chi](examples/interop.chi) | Calling C library functions through prototypes |
 
@@ -318,9 +319,10 @@ make check        # all of the above
   definitions instantiated with concrete language types, global structs or
   enums. Pointer types such as `^u8` cannot be generic arguments yet, generic
   top-level functions and nested generic type expressions are not part of the
-  language. Generic skeleton values can be copied, passed, stored and have
-  their address taken, but arithmetic/comparisons/casts on a bare generic `T`
-  are rejected until instantiated in an implementation.
+  language. Generic skeleton values can be copied, passed, stored, returned,
+  have their address taken and be read/written through `^T` pointers or
+  subscripts, but arithmetic/comparisons/casts/field access on a bare generic
+  `T` are rejected until instantiated in an implementation.
 - The basic standard library in `std/` covers memory, strings, unbuffered I/O,
   `StrBuf`/`Show` formatting for integers and booleans, generic `Vec[T]` and
   scalar math. Float formatting, slices, maps, file I/O, error handling and
