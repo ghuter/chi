@@ -324,6 +324,9 @@ typedef struct {
 	intptr right; // ftast -> UnknownExpr*
 	intptr type; // ftident -> char*
 	int    ptrlvl;
+	// operand type used to select the C operation
+	intptr optype; // ftident -> char*
+	int    optrlvl;
 } EBinop;
 
 typedef struct {
@@ -411,4 +414,3 @@ extern const char *exprstrs[NEXPR];
 extern const char *modsymstrs[NMODSYM];
 
 #endif /* PARSER_H */
-

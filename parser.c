@@ -693,6 +693,14 @@ parse_stmt_return(const ETok *t, const ETok *eoe, intptr *stmt)
 	SReturn *ret = (SReturn*) ftptr(&ftast, saddr);
 	ret->kind = SRETURN;
 
+	// `return;` (void functions)
+	ISTOK(t[i], eoe, res);
+	if (res) {
+		ret->expr = -1;
+		i++;
+		return i;
+	}
+
 	res = parse_expression(t + i, eoe, &ret->expr);
 	if (res < 0) {
 		ERR("parse expression in a function.");
@@ -740,6 +748,8 @@ parse_stmt_assignexpr(const ETok *t, const ETok *eoe, const intptr left, intptr 
 		b->op = op;
 		b->type = -1;
 		b->ptrlvl = 0;
+		b->optype = -1;
+		b->optrlvl = 0;
 		b->left = left;
 
 		expr = &b->right;
@@ -787,6 +797,8 @@ parse_stmt_assign(const ETok *t, const ETok *eoe, const intptr ident, const int 
 		b->op = op;
 		b->type = -1;
 		b->ptrlvl = 0;
+		b->optype = -1;
+		b->optrlvl = 0;
 
 		intptr maddr = ftalloc(&ftast, sizeof(Mem));
 		Mem *mem = (Mem*) ftptr(&ftast, maddr);
@@ -2223,35 +2235,42 @@ parse_binop(const ETok *t, const ETok *eoe, intptr *expr, int lvl)
 	}
 	i += res;
 
-	ISTOK((t[i]), (tokbylvl[lvl]), res);
-	if (res == 0) {
-		// Not a binop
-		*expr = left;
-		return i;
+	// Left-associative loop over operators of this precedence level.
+	for (;;) {
+		ISTOK((t[i]), (tokbylvl[lvl]), res);
+		if (res == 0) {
+			break;
+		}
+
+		// Alloc a binop
+		intptr baddr = ftalloc(&ftast, sizeof(EBinop));
+		EBinop *binop = (EBinop*) ftptr(&ftast, baddr);
+		binop->kind = EBINOP;
+		binop->ptrlvl = 0;
+		binop->type = -1;
+		binop->optype = -1;
+		binop->optrlvl = 0;
+		binop->op = TOKTOOP(t[i]);
+
+		// Parse the right operand at the next higher precedence level.
+		i++;
+		if (lvl > 1) {
+			res = parse_binop(t + i, eoe, &right, lvl - 1);
+		} else {
+			res = parse_unop(t + i, eoe, &right);
+		}
+		if (res < 0) {
+			return -1;
+		}
+		i += res;
+
+		// Save the parsed expression
+		binop->left = left;
+		binop->right = right;
+		left = baddr;
 	}
 
-	// Alloc a binop
-	intptr baddr = ftalloc(&ftast, sizeof(EBinop));
-	EBinop *binop = (EBinop*) ftptr(&ftast, baddr);
-	binop->kind = EBINOP;
-	binop->ptrlvl = 0;
-	binop->type = -1;
-	binop->op = TOKTOOP(t[i]);
-
-	// Save in the return variable
-	*expr = baddr;
-
-	// Parse the right
-	i++;
-	res = parse_binop(t + i, eoe, &right, lvl);
-	if (res < 0) {
-		return -1;
-	}
-	i += res;
-
-	// Save the parsed expression
-	binop->left = left;
-	binop->right = right;
+	*expr = left;
 
 	return i;
 }

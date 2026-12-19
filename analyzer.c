@@ -37,7 +37,7 @@
 #define identstr(_ident) ((char*) ftptr(&ftident, _ident))
 
 #define getrealtype(_type, _convtab, _nconv, _realtype)  \
-	if (isgeneric(_type)) {                              \
+	if ((_type) != PTRNIL && isgeneric(_type)) {         \
 		assert(_convtab != PTRNIL);                          \
 		_realtype = searchreal(_convtab,                 \
 							   _nconv,                   \
@@ -274,7 +274,6 @@ static const int promotiontable[NLANGTYPE][NLANGTYPE] = {
 	},
 };
 
-static Bool computeconstype(intptr expr, intptr *type, int *ptrlvl, intptr typeinfo);
 static Bool analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr typeinfo, int nsym);
 static Bool analyzeimplcall(AnalyzeCtx *ctx, ECall *call, Mem *expr, SSign *fun, intptr convtab, int nconv, int nsym, intptr *type, int *ptrlvl);
 
@@ -380,7 +379,7 @@ existstopdcl(Symbols *syms, intptr ident)
 static Bool
 insertsyminfo(int nsym, int block, SDecl *decl)
 {
-	for (int i = nsym; i > block; i--) {
+	for (int i = nsym - 1; i >= block; i--) {
 		if (syminfo[i].ident == decl->ident) {
 			ERR("Re-declaration of <%s>.", identstr(decl->ident));
 			return 0;
@@ -464,7 +463,7 @@ promotion(intptr type1, int ptrlvl1, intptr type2, int ptrlvl2, int *rtype, intp
 		}
 
 		// type 1 is a langtype
-		LangType langtype = ident2langtype[type1];
+		LangType langtype = ident2langtype[type1 - typeoffset];
 		if (langtype == F32 || langtype == F64) {
 			ERR("No operation can be performed between <%s> and <%s>.", (char*) ftptr(&ftident, type1), (char*) ftptr(&ftident, type2));
 			return 0;
@@ -512,82 +511,6 @@ getstructfield(SStruct *st, intptr ident)
 }
 
 static Bool
-computeconstype(intptr expr, intptr *type, int *ptrlvl, intptr typeinfo)
-{
-	UnknownExpr *unknown = (UnknownExpr*) ftptr(&ftast, expr);
-	switch (*unknown) {
-	case ECSTI:
-		*type = langtype2ident[I32];
-		if (typeinfo > 0) {
-			if (!islangtype(typeinfo)) {
-				ERR("The type <%s> provided by the user can't match the statement: <%s>.", identstr(typeinfo), stmtstrs[*unknown]);
-				return 0;
-			}
-			*type = typeinfo;
-		}
-		*ptrlvl = 0;
-		return 1;
-	case ECSTF:
-		*type = langtype2ident[F32];
-		if (typeinfo > 0) {
-			if (typeinfo != langtype2ident[F32] && typeinfo != langtype2ident[F64]) {
-				ERR("The type <%s> provided by the user can't match the statement: <%s>.", identstr(typeinfo), stmtstrs[*unknown]);
-				return 0;
-			}
-			*type = typeinfo;
-		}
-		*ptrlvl = 0;
-		return 1;
-	case ECSTS:
-		*type = langtype2ident[U8];
-		*ptrlvl = 1;
-		return 1;
-	case ETRUE:
-	case EFALSE:
-		*type = langtype2ident[BOOL];
-		*ptrlvl = 0;
-		return 1;
-	case ESTRUCT: {
-		EStruct* st = (EStruct*) unknown;
-		*type = st->ident;
-
-		Symbol *sym = searchtopdcl(&typesym, st->ident);
-		if (sym == NULL) {
-			ERR("The struct <%s> is used but never declared.", identstr(st->ident));
-			return 0;
-		}
-		SStruct *sdecl = (SStruct*) ftptr(&ftast, sym->stmt);
-
-		EElem *elem = (EElem*) ftptr(&ftast, st->elems);
-		for (int i = 0; i < st->nelem; i++) {
-			SMember* m = getstructfield(sdecl, elem->ident);
-			if (m == NULL) {
-				ERR("Error, unknown identifier <%s> in the struct <%s>", identstr(elem->ident), identstr(sdecl->ident));
-				return 0;
-			}
-
-			if (!computeconstype(elem->expr, &elem->type, &elem->ptrlvl, m->type)) {
-				ERR("Error when computing the type of a struct expression.");
-				return 0;
-			}
-
-			if (m->type != elem->type || m->ptrlvl != elem->ptrlvl) {
-				ERR("The struct field <%s.%s> needs <%s> but it found <%s>", identstr(st->ident), identstr(elem->ident), identstr(m->type), identstr(elem->type));
-				return 0;
-			}
-			elem++;
-		}
-		return 1;
-	}
-	default:
-		ERR("Unexpected statement <%s> in a toplevel declaration.", exprstrs[*unknown]);
-		return 0;
-	}
-	ERR("programming error: Unreachable.");
-	return 0;
-}
-
-static Bool
 istypedefined(intptr type)
 {
 	return ((typeoffset <= type) && (type <= typeend))
@@ -597,6 +520,9 @@ istypedefined(intptr type)
 static Bool
 isgeneric(intptr type)
 {
+	if (type == PTRNIL) {
+		return 0;
+	}
 	const char* str = identstr(type);
 	return isupper(str[0]) && str[1] == '\0';
 }
@@ -688,7 +614,7 @@ analyzeglobalcst(SDecl *decl, int nelem)
 	intptr type = PTRNIL;
 	int ptrlvl = 0;
 
-	if (!computeconstype(decl->expr, &type, &ptrlvl, decl->type)) {
+	if (!analyzefunexpr(NULL, decl->expr, &type, &ptrlvl, decl->type, nelem)) {
 		ERR("Error when computing a toplevel declaration");
 		return 0;
 	}
@@ -749,12 +675,33 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 		}
 		assert(binop->type != 0);
 
+		if (binop->ptrlvl > 0) {
+			// Only pointer + integer and pointer - integer are valid.
+			if (binop->op != OP_ADD && binop->op != OP_SUB) {
+				ERR("Incompatible op <%s> with a pointer.", opstrs[binop->op]);
+				return 0;
+			}
+			if (binop->op == OP_SUB && ptrlvl1 == 0 && ptrlvl2 > 0) {
+				ERR("Cannot subtract a pointer from an integer.");
+				return 0;
+			}
+		} else if (binop->op == OP_MOD) {
+			LangType ltype = ident2langtype[binop->type - typeoffset];
+			if (ltype == F32 || ltype == F64) {
+				ERR("Incompatible op %% with float expressions.");
+				return 0;
+			}
+		}
+
+		binop->optype = binop->type;
+		binop->optrlvl = binop->ptrlvl;
+
 		*type = binop->type;
 		*ptrlvl = binop->ptrlvl;
 		INFO("ptrlvl: %d", *ptrlvl);
 		return 1;
 
-	// makes boolean, ensure that both have the same type.
+	// Comparisons and logical operators produce a bool.
 	case OP_LT:
 	case OP_GT:
 	case OP_LE:
@@ -763,8 +710,6 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 	case OP_NEQUAL:
 	case OP_LAND:
 	case OP_LOR:
-	case OP_BNOT:
-	case OP_LNOT:
 		INFO("compare ops");
 		if (!analyzefunexpr(ctx, binop->left, &type1, &ptrlvl1, PTRNIL, nsym)) {
 			ERR("Error when computing the type of a const declaration binop.");
@@ -776,16 +721,24 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 			return 0;
 		}
 
-		if (!(islangtype(type1) && islangtype(type2)) && (ptrlvl1 < 1 || ptrlvl2 < 1)) {
-			ERR("Error, binops can only be done on the language types.");
-			TODO("Verify if it's a ptr...");
-			return 0;
-		}
-
-		if (type1 != type2 || ptrlvl1 != ptrlvl2) {
-			ERR("Impossible to compare two things with a different types.");
-			ERR("<%s  ptrlvl(%d)> != <%s ptrlvl(%d)>", identstr(type1), ptrlvl1, identstr(type2), ptrlvl2);
-			return 0;
+		if (ptrlvl1 > 0 || ptrlvl2 > 0) {
+			// Both operands must have the same pointer type.
+			if (ptrlvl1 != ptrlvl2 || type1 != type2) {
+				ERR("Impossible to compare two things with a different types.");
+				ERR("<%s  ptrlvl(%d)> != <%s ptrlvl(%d)>", identstr(type1), ptrlvl1, identstr(type2), ptrlvl2);
+				return 0;
+			}
+			binop->optype = type1;
+			binop->optrlvl = ptrlvl1;
+		} else {
+			if (!islangtype(type1) || !islangtype(type2)) {
+				ERR("Error, comparisons can only be done on scalar types or pointers.");
+				return 0;
+			}
+			if (!promotion(type1, ptrlvl1, type2, ptrlvl2, &binop->optype, &binop->optrlvl)) {
+				ERR("Error when promoting the operand types of a comparison.");
+				return 0;
+			}
 		}
 
 		binop->type = langtype2ident[BOOL];
@@ -813,14 +766,18 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 			return 0;
 		}
 
+		if (type1 == langtype2ident[BOOL] || type2 == langtype2ident[BOOL]) {
+			ERR("Incompatible op <%s> with a bool expression.", opstrs[binop->op]);
+			return 0;
+		}
+
 		if (!promotion(type1, ptrlvl1, type2, ptrlvl2, &binop->type, &binop->ptrlvl)) {
 			ERR("Error when promoting the type of a const declaration binop.");
 			return 0;
 		}
 
-		if (!islangtype(binop->type)) {
-			ERR("Error, binops can only be done on the language types.");
-			TODO("Verify if it's a ptr...");
+		if (!islangtype(binop->type) || binop->ptrlvl > 0) {
+			ERR("Error, bit ops can only be done on integer types.");
 			return 0;
 		}
 
@@ -829,6 +786,9 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 			ERR("Incompatible op <%s> with expressions left: <%s ptrlvl(%d)>, right: <%s ptrlvl(%d)>.", opstrs[binop->op], identstr(type1), ptrlvl1, identstr(type2), ptrlvl2);
 			return 0;
 		}
+
+		binop->optype = binop->type;
+		binop->optrlvl = 0;
 
 		*type = binop->type;
 		*ptrlvl = binop->ptrlvl;
@@ -849,18 +809,20 @@ static Bool
 analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr typeinfo, int nsym)
 {
 	switch (unop->op) {
-	case UOP_SUB:
-	//fallthrough
-	case UOP_LNOT:
-	//fallthrough
-	case UOP_BNOT: {
+	case UOP_SUB: {
 		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, typeinfo, nsym)) {
 			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
 			return 0;
 		}
 
-		if (*ptrlvl > 0) {
+		if (unop->ptrlvl > 0 || !islangtype(unop->type)) {
 			ERR("Error the unop <%s> can't be used on a pointer.", uopstrs[unop->op]);
+			return 0;
+		}
+
+		LangType ltype = ident2langtype[unop->type - typeoffset];
+		if (ltype == BOOL) {
+			ERR("Error the unop <%s> can't be used on a bool.", uopstrs[unop->op]);
 			return 0;
 		}
 
@@ -868,8 +830,46 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 		*ptrlvl = unop->ptrlvl;
 		return 1;
 	}
-	case UOP_DEREF:
+	case UOP_LNOT: {
+		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, PTRNIL, nsym)) {
+			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
+			return 0;
+		}
+
+		if (unop->ptrlvl == 0 && !islangtype(unop->type)) {
+			ERR("Error the unop <%s> can't be used on a struct.", uopstrs[unop->op]);
+			return 0;
+		}
+
+		unop->type = langtype2ident[BOOL];
+		unop->ptrlvl = 0;
+		*type = unop->type;
+		*ptrlvl = 0;
+		return 1;
+	}
+	case UOP_BNOT: {
 		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, typeinfo, nsym)) {
+			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
+			return 0;
+		}
+
+		if (unop->ptrlvl > 0 || !islangtype(unop->type)) {
+			ERR("Error the unop <%s> can't be used on a pointer.", uopstrs[unop->op]);
+			return 0;
+		}
+
+		LangType ltype = ident2langtype[unop->type - typeoffset];
+		if (ltype == BOOL || ltype == F32 || ltype == F64) {
+			ERR("Error the unop <%s> can only be used on integer types.", uopstrs[unop->op]);
+			return 0;
+		}
+
+		*type = unop->type;
+		*ptrlvl = 0;
+		return 1;
+	}
+	case UOP_DEREF:
+		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, PTRNIL, nsym)) {
 			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
 			return 0;
 		}
@@ -893,17 +893,32 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
 			return 0;
 		}
+
+		UnknownExpr *opexpr = (UnknownExpr*) ftptr(&ftast, unop->expr);
+		Bool lvalue = (*opexpr == EMEM || *opexpr == EACCESS || *opexpr == ESUBSCR);
+		if (*opexpr == EUNOP) {
+			EUnop *inner = (EUnop*) opexpr;
+			lvalue = (inner->op == UOP_DEREF);
+		}
+		if (!lvalue) {
+			ERR("Cannot take the address of a non-lvalue expression.");
+			return 0;
+		}
+
 		*type = unop->type;
 		*ptrlvl = (++unop->ptrlvl);
 
 		return 1;
 	case UOP_SIZEOF:
-		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, typeinfo, nsym)) {
+		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, PTRNIL, nsym)) {
 			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
 			return 0;
 		}
+
+		unop->type = langtype2ident[U64];
+		unop->ptrlvl = 0;
 		*type = unop->type;
-		*ptrlvl = unop->ptrlvl;
+		*ptrlvl = 0;
 
 		return 1;
 	default:
@@ -1065,7 +1080,7 @@ analyzesignreturn(ECall *call, Mem *expr, SSign *fun, intptr convtab, int nconv,
 {
 	intptr realtype = PTRNIL;
 	getrealtype(fun->type, convtab, nconv, realtype);
-	assert(realtype > 0);
+	assert(realtype != PTRNIL || fun->type == PTRNIL);
 
 	call->type = realtype;
 	call->ptrlvl = fun->ptrlvl;
@@ -1122,7 +1137,7 @@ analyzeskelparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr ide
 	intptr *exprs = (intptr*) ftptr(&ftast, callparams);
 	SMember *params = (SMember*) ftptr(&ftast, fun->params);
 
-	assert(ncallparam = fun->nparam);
+	assert(ncallparam == fun->nparam);
 	for (int i = 0; i < ncallparam; i++) {
 		intptr realtype = params[i].type;
 		if (isgeneric(realtype)) {
@@ -1261,12 +1276,12 @@ searchskelcall(AnalyzeCtx *ctx, intptr identfun, intptr identmod, SGenerics **sk
 			break;
 		}
 	}
-	*skelgen = (SGenerics*) ftptr(&ftast, sign->generics);
 
 	if (!sign) {
 		ERR("Calling a function from the signatures <%s> which is not declared in the signatures <%s>.", identstr(identmod), identstr(ctx->sign->ident));
 		return 0;
 	}
+	*skelgen = (SGenerics*) ftptr(&ftast, sign->generics);
 
 
 	// search in toplevel signature
@@ -1332,6 +1347,7 @@ analyzemodcall(AnalyzeCtx *ctx, EAccess *a, ECall *call, intptr *type, int *ptrl
 	SFun *fun = searchtopcall(a->ident, expr->addr, &convtab, &nconv);
 	if (fun == NULL) {
 		ERR("Function not found in the modules.");
+		return 0;
 	}
 
 	return analyzeimplcall(ctx, call, expr, fun, convtab, nconv, nsym, type, ptrlvl);
@@ -1380,6 +1396,7 @@ analyzestmtmodcall(AnalyzeCtx *ctx, SAccessMod *a, int nsym)
 	SFun *fun = searchtopcall(call->ident, a->mod, &convtab, &nconv);
 	if (fun == NULL) {
 		ERR("Function not found in the modules.");
+		return 0;
 	}
 
 	return analyzesignparams(ctx, call->params, call->nparam, a->mod, fun, convtab, nconv, nsym);
@@ -1406,7 +1423,7 @@ analyzecall(AnalyzeCtx *ctx, ECall *call, intptr *type, int *ptrlvl, int nsym)
 		return 0;
 	}
 	SFun *stmt = (SFun*) ftptr(&ftast, sym->stmt);
-	assert(stmt->kind == SFUN);
+	assert(stmt->kind == SFUN || stmt->kind == SSIGN);
 
 	call->type = stmt->type;
 	call->ptrlvl = stmt->ptrlvl;
@@ -1551,7 +1568,15 @@ analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr t
 	}
 	case ECALL: {
 		ECall *call = (ECall*) unknown;
-		return analyzecall(ctx, call, type, ptrlvl, nsym);
+		res = analyzecall(ctx, call, type, ptrlvl, nsym);
+		if (!res) {
+			return 0;
+		}
+		if (*type == PTRNIL) {
+			ERR("A function that returns nothing can't be used as a value.");
+			return 0;
+		}
+		return 1;
 	}
 	case EMEM: {
 		Mem *mem = (Mem*) unknown;
@@ -1739,6 +1764,19 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 		intptr type = PTRNIL;
 		int ptrlvl = PTRNIL;
 
+		if (ret->expr == PTRNIL) {
+			if (fun->type != PTRNIL) {
+				ERR("The function <%s> must return a value.", identstr(fun->ident));
+				return 0;
+			}
+			return 1;
+		}
+
+		if (fun->type == PTRNIL) {
+			ERR("The void function <%s> can't return a value.", identstr(fun->ident));
+			return 0;
+		}
+
 		if (!analyzefunexpr(ctx, ret->expr, &type, &ptrlvl, fun->type, *nsym)) {
 			ERR("Error when analyzing the return statement.");
 			return 0;
@@ -1864,7 +1902,12 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 		SExprAssign *a = (SExprAssign*) unknown;
 
 		UnknownExpr *left = (UnknownExpr*) ftptr(&ftast, a->left);
-		if (*left != ESUBSCR && *left != EACCESS && *left != EMEM) {
+		Bool islvalue = (*left == ESUBSCR || *left == EACCESS || *left == EMEM);
+		if (*left == EUNOP) {
+			EUnop *inner = (EUnop*) left;
+			islvalue = (inner->op == UOP_DEREF);
+		}
+		if (!islvalue) {
 			ERR("Unexpected expression <%s> at the left expression of an assign.", exprstrs[*left]);
 			return 0;
 		}
@@ -1973,13 +2016,17 @@ searchmod(intptr ident, EModSym mod)
 static Bool
 issignatureequivalent(SSignature *s, SModSign *sign)
 {
+	if (s->generics == PTRNIL) {
+		return sign->generics == PTRNIL;
+	}
+	if (sign->generics == PTRNIL) {
+		return 0;
+	}
+
 	SGenerics *g1 = (SGenerics*) ftptr(&ftast, s->generics);
 	SGenerics *g2 = (SGenerics*) ftptr(&ftast, sign->generics);
 
-	if (g1->ngen == g2->ngen) {
-		return 1;
-	}
-	return 0;
+	return g1->ngen == g2->ngen;
 }
 
 static Bool
@@ -2365,7 +2412,7 @@ impl_verify_funsig(intptr convtab, int nconv, SFun *impl, SSign *sign, int *loca
 
 	int signtype = PTRNIL;
 	getrealtype(sign->type, convtab, nconv, signtype);
-	assert(signtype > 0 && "Unreachable assert.");
+	assert((signtype > 0 || signtype == PTRNIL) && "Unreachable assert.");
 
 	if (signtype != impl->type || impl->ptrlvl != sign->ptrlvl) {
 		ERR("Incompatible return type in <%s>, signature <%s ptrlvl(%d)> impl <%s ptrlvl(%d)>.",
@@ -2417,15 +2464,17 @@ impl_verify_stmts(SModImpl *impl, SModSign *sign)
 
 	int i2 = 0;
 	for (int i1 = 0; i1 < impl->nstmt; i1++) {
-
-		SSign *f2 = (SSign*) ftptr(&ftast, stmt2[i2]);
-		while (f2->kind != SSIGN) {
-			i2++;
-			f2 = (SFun*) ftptr(&ftast, stmt2[i2]);
+		SSign *f2 = NULL;
+		while (1) {
 			if (i2 >= sign->nstmt) {
 				ERR("Statements of the impl are incompatible with the statements of the signature.");
 				return 0;
 			}
+			f2 = (SSign*) ftptr(&ftast, stmt2[i2]);
+			if (f2->kind == SSIGN) {
+				break;
+			}
+			i2++;
 		}
 
 		SFun *f1 = (SFun*) ftptr(&ftast, stmt1[i1]);
@@ -2504,7 +2553,7 @@ skel_verify_sign(SFun *f, SSign *s, int *localnsym)
 
 	if (f->type != s->type || f->ptrlvl != s->ptrlvl) {
 		ERR("Unmatching return type of the function <%s> with its signature, <%s ptrlvl(%d)> != <%s ptrlvl(%d)>.",
-		    identstr(f->ident), identstr(f->type), f->ptrlvl, identstr(s->ptrlvl), s->ptrlvl);
+		    identstr(f->ident), identstr(f->type), f->ptrlvl, identstr(s->type), s->ptrlvl);
 		return 0;
 	}
 
@@ -2517,9 +2566,9 @@ skel_verify_sign(SFun *f, SSign *s, int *localnsym)
 	SMember *m1 = (SMember*) ftptr(&ftast, f->params);
 	SMember *m2 = (SMember*) ftptr(&ftast, s->params);
 	for (int i = 0; i < f->nparam; i++) {
-		if (m1->ident != m2->ident || m1->type != m2->type || m1->ptrlvl != m2->ptrlvl) {
+		if (m1[i].ident != m2[i].ident || m1[i].type != m2[i].type || m1[i].ptrlvl != m2[i].ptrlvl) {
 			ERR("Unmatching param of the function <%s> with its signatured)>, %s : <%s ptrlvl(%d) != %s : <%s ptrlvl(%d)",
-			    identstr(f->ident), identstr(m1->ident), identstr(m1->type), m1->ptrlvl, identstr(m2->ident), identstr(m2->type), m2->type);
+			    identstr(f->ident), identstr(m1[i].ident), identstr(m1[i].type), m1[i].ptrlvl, identstr(m2[i].ident), identstr(m2[i].type), m2[i].ptrlvl);
 			return 0;
 		}
 		syminfo[*localnsym].type = m1[i].type;
@@ -2803,4 +2852,3 @@ analyzepub(StmtArray *pubsym)
 	}
 	return 1;
 }
-
