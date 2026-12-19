@@ -3903,8 +3903,9 @@ analyzepub(StmtArray *pubsym)
 				SSignatures *signs = (SSignatures*) ftptr(&ftast, sign->signatures);
 				SSignature *sign = (SSignature*) ftptr(&ftast, signs->signs);
 				for (int j = 0; j < signs->nsign; j++) {
-					if (!ispub(pubsym, sign[j].signature, implkind)) {
-						ERR("The public impl <%s> use a non public module <%s>.", identstr(sign->ident), identstr(sign[j].signature));
+					if (!ispub(pubsym, sign[j].signature, sigkind)) {
+						ERR("The public signature <%s> uses a non public module signature <%s> for parameter <%s>.",
+						    identstr(sign->ident), identstr(sign[j].signature), identstr(sign[j].ident));
 						return 0;
 					}
 				}
