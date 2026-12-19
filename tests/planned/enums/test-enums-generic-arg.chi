@@ -1,0 +1,44 @@
+// Enum used as a type argument of a monomorphized generic module.
+// Depends on both enums and by-value monomorphized generics.
+puts :: fun (text: ^u8) i32;
+
+Couleur :: enum {
+	Rouge;
+	Vert;
+	Bleu;
+}
+
+Tagger :: signature [T] {
+	Tag :: struct {
+		value: T;
+		code: i32;
+	}
+
+	make :: fun (value: T, code: i32) Tag;
+	value_of :: fun (tag: Tag) T;
+}
+
+CouleurTagger :: impl Tagger [Couleur] {
+	make :: fun (value: Couleur, code: i32) Tag {
+		return Tag { value: value, code: code };
+	}
+
+	value_of :: fun (tag: Tag) Couleur {
+		return tag.value;
+	}
+}
+
+main :: fun () i32 {
+	tag :: CouleurTagger.make(Couleur.Vert, 7);
+	if tag.code != 7 || tag.value != Couleur.Vert {
+		puts("enums: fail generic struct");
+		return 1;
+	}
+	back :: CouleurTagger.value_of(tag);
+	if back != Couleur.Vert {
+		puts("enums: fail generic return");
+		return 1;
+	}
+	puts("enums: generic arg ok");
+	return 0;
+}

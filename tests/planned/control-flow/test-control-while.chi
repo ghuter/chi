@@ -1,0 +1,59 @@
+// while loops, single-statement while bodies, break and continue.
+puts :: fun (text: ^u8) i32;
+
+sum_while :: fun (n: i32) i32 {
+	total := 0;
+	i := 0;
+	while i < n {
+		total += i;
+		i += 1;
+	}
+	return total;
+}
+
+count_until :: fun (limit: i32) i32 {
+	i := 0;
+	while i < limit i += 1;
+	return i;
+}
+
+sum_until_over :: fun (limit: i32) i32 {
+	total := 0;
+	i := 0;
+	while true {
+		i += 1;
+		total += i;
+		if total > limit break;
+	}
+	return total;
+}
+
+sum_even :: fun (n: i32) i32 {
+	total := 0;
+	for i := 0; i < n; i += 1 {
+		if i % 2 != 0 continue;
+		total += i;
+	}
+	return total;
+}
+
+main :: fun () i32 {
+	if sum_while(5) != 10 {
+		puts("control: fail sum_while");
+		return 1;
+	}
+	if count_until(4) != 4 {
+		puts("control: fail count_until");
+		return 1;
+	}
+	if sum_until_over(10) != 15 {
+		puts("control: fail break");
+		return 1;
+	}
+	if sum_even(10) != 20 {
+		puts("control: fail continue");
+		return 1;
+	}
+	puts("control: while ok");
+	return 0;
+}

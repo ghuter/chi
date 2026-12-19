@@ -1,0 +1,45 @@
+// Single-statement if/else bodies without braces, including else-if chains
+// and dangling-else binding.
+puts :: fun (text: ^u8) i32;
+
+classify :: fun (n: i32) i32 {
+	if n < 0 return -1;
+	else if n == 0 return 0;
+	else return 1;
+}
+
+nested :: fun (a: i32, b: i32) i32 {
+	if a > 0
+		if b > 0 return 2;
+		else return 1;
+	else return 0;
+}
+
+abs_val :: fun (n: i32) i32 {
+	if n < 0 return -n;
+	return n;
+}
+
+flag_text :: fun (flag: bool) {
+	if flag puts("flag set");
+	else puts("flag clear");
+}
+
+main :: fun () i32 {
+	if classify(-3) != -1 || classify(0) != 0 || classify(8) != 1 {
+		puts("control: fail classify");
+		return 1;
+	}
+	if nested(1, 1) != 2 || nested(1, -1) != 1 || nested(0, 1) != 0 {
+		puts("control: fail nested if");
+		return 1;
+	}
+	if abs_val(-5) != 5 || abs_val(3) != 3 {
+		puts("control: fail abs");
+		return 1;
+	}
+	flag_text(true);
+	flag_text(false);
+	puts("control: if single ok");
+	return 0;
+}

@@ -1,0 +1,5 @@
+import "extra.chi";
+
+pub helper :: fun () i32 {
+	return value() + 2;
+}

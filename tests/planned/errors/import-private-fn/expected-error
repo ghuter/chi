@@ -1,0 +1,3 @@
+# Calling a non-pub function from an imported file must fail.
+secret
+private

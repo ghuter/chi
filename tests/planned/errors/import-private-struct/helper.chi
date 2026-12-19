@@ -1,0 +1,8 @@
+// `Secret` is private: importers can only name `Public`.
+Secret :: struct {
+	x: i32;
+}
+
+pub Public :: struct {
+	x: i32;
+}

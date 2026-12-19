@@ -1,0 +1,44 @@
+// Explicit casts between an enum and i32 in both directions, plus
+// comparisons and arithmetic after casting.
+puts :: fun (text: ^u8) i32;
+
+Couleur :: enum {
+	Rouge = 1;
+	Vert = 2;
+	Bleu = 3;
+}
+
+from_code :: fun (n: i32) Couleur {
+	return n as Couleur;
+}
+
+to_code :: fun (c: Couleur) i32 {
+	return c as i32;
+}
+
+same :: fun (a: Couleur, b: Couleur) bool {
+	return a == b;
+}
+
+main :: fun () i32 {
+	c :: from_code(2);
+	if c != Couleur.Vert || !same(c, Couleur.Vert) || same(c, Couleur.Rouge) {
+		puts("enums: fail cast from int");
+		return 1;
+	}
+	if to_code(Couleur.Bleu) != 3 {
+		puts("enums: fail cast to int");
+		return 1;
+	}
+	round :: (2 as Couleur) as i32;
+	if round != 2 {
+		puts("enums: fail roundtrip");
+		return 1;
+	}
+	if ((Couleur.Bleu) as i32) - ((Couleur.Rouge) as i32) != 2 {
+		puts("enums: fail int arithmetic");
+		return 1;
+	}
+	puts("enums: casts ok");
+	return 0;
+}

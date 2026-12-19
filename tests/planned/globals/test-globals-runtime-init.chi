@@ -1,0 +1,59 @@
+// Non-constant global initializers are zero-initialized then assigned in
+// source order by the generated chi_init() before main runs.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+triple :: fun (v: i32) i32 {
+	return v * 3;
+}
+
+make_origin :: fun () Point {
+	return Point { x: 7, y: 8 };
+}
+
+OFFSET :: 10;
+
+// Runtime-initialized immutable scalar (function call).
+BASE :: triple(4);
+// Runtime-initialized immutable scalar reading a constant global and a call.
+ADJUSTED :: triple(1) + OFFSET;
+// Runtime-initialized immutable struct literal (function calls in fields).
+ORIGIN :: Point { x: triple(1), y: triple(2) };
+// Runtime-initialized immutable struct returned by a function call.
+CALL_ORIGIN :: make_origin();
+// Runtime-initialized mutable global (function call).
+counter := triple(5);
+
+main :: fun () i32 {
+	if BASE != 12 {
+		puts("globals runtime: fail BASE");
+		return 1;
+	}
+	if ADJUSTED != 13 {
+		puts("globals runtime: fail ADJUSTED");
+		return 1;
+	}
+	if ORIGIN.x != 3 || ORIGIN.y != 6 {
+		puts("globals runtime: fail ORIGIN");
+		return 1;
+	}
+	if CALL_ORIGIN.x != 7 || CALL_ORIGIN.y != 8 {
+		puts("globals runtime: fail CALL_ORIGIN");
+		return 1;
+	}
+	if counter != 15 {
+		puts("globals runtime: fail counter init");
+		return 1;
+	}
+	counter += 1;
+	if counter != 16 {
+		puts("globals runtime: fail counter assign");
+		return 1;
+	}
+	puts("globals runtime init: ok");
+	return 0;
+}

@@ -1,0 +1,48 @@
+// Explicit enum values, default 0 and continuation after an explicit value.
+puts :: fun (text: ^u8) i32;
+
+Code :: enum {
+	Ok;
+	Warn = 5;
+	Retry;
+	Fail = 10;
+	Fatal;
+}
+
+label :: fun (c: Code) ^u8 {
+	if c == Code.Ok {
+		return "ok";
+	} else if c == Code.Warn {
+		return "warn";
+	} else if c == Code.Retry {
+		return "retry";
+	} else if c == Code.Fail {
+		return "fail";
+	} else {
+		return "fatal";
+	}
+}
+
+code_of :: fun (c: Code) i32 {
+	return c as i32;
+}
+
+main :: fun () i32 {
+	if code_of(Code.Ok) != 0
+		|| code_of(Code.Warn) != 5
+		|| code_of(Code.Retry) != 6
+		|| code_of(Code.Fail) != 10
+		|| code_of(Code.Fatal) != 11 {
+		puts("enums: fail explicit values");
+		return 1;
+	}
+	if Code.Retry == Code.Warn || Code.Retry != (6 as Code) {
+		puts("enums: fail explicit compare");
+		return 1;
+	}
+	puts(label(Code.Warn));
+	puts(label(Code.Retry));
+	puts(label(Code.Fatal));
+	puts("enums: explicit ok");
+	return 0;
+}

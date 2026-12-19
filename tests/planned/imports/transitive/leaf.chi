@@ -1,0 +1,4 @@
+// `pub` symbols of leaf.chi are visible transitively through middle.chi.
+pub from_leaf :: fun () i32 {
+	return 40;
+}

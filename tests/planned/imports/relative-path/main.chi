@@ -1,0 +1,12 @@
+import "lib/helper.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	if helper() != 42 {
+		puts("relative-path: fail");
+		return 1;
+	}
+	puts("relative-path: ok");
+	return 0;
+}

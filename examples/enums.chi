@@ -1,0 +1,53 @@
+// Enums are distinct i32-based types with qualified members.
+//
+// Members use `Enum.Member`; implicit values start at 0 and continue after an
+// explicit value. Comparisons work between values of the same enum, and
+// conversions to/from integers require an explicit `as` cast.
+puts :: fun (text: ^u8) i32;
+
+Color :: enum {
+	Red;
+	Green;
+	Blue;
+}
+
+Status :: enum {
+	Ok = 0;
+	NotFound = 404;
+	ServerError = 500;
+}
+
+Swatch :: struct {
+	color: Color;
+	code: i32;
+}
+
+describe :: fun (c: Color) ^u8 {
+	if c == Color.Red {
+		return "red";
+	} else if c == Color.Green {
+		return "green";
+	} else {
+		return "blue";
+	}
+}
+
+main :: fun () i32 {
+	c : Color = Color.Green;
+	puts(describe(c));
+	if Color.Green as i32 != 1 {
+		puts("bad cast");
+		return 1;
+	}
+	if Status.NotFound != (404 as Status) {
+		puts("bad explicit value");
+		return 1;
+	}
+	s :: Swatch { color: Color.Blue, code: Status.NotFound as i32 };
+	if describe(s.color) != "blue" || s.code != 404 {
+		puts("bad swatch");
+		return 1;
+	}
+	puts("enums ok");
+	return 0;
+}

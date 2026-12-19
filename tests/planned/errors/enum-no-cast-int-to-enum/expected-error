@@ -1,0 +1,2 @@
+# Assigning an integer to an enum without `as Couleur` must fail.
+explicit cast

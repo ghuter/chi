@@ -1,0 +1,23 @@
+// Public enum, public struct containing it, and functions using it.
+pub Color :: enum {
+	Red;
+	Green;
+	Blue;
+}
+
+pub Swatch :: struct {
+	color: Color;
+	index: i32;
+}
+
+pub to_code :: fun (c: Color) i32 {
+	return c as i32;
+}
+
+pub is_green :: fun (c: Color) bool {
+	return c == Color.Green;
+}
+
+pub make_swatch :: fun (c: Color, i: i32) Swatch {
+	return Swatch { color: c, index: i };
+}

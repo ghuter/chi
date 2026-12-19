@@ -1,0 +1,18 @@
+puts :: fun (text: ^u8) i32;
+
+Couleur :: enum {
+	Rouge;
+	Vert;
+}
+
+Taille :: enum {
+	Petit;
+	Grand;
+}
+
+main :: fun () i32 {
+	if Couleur.Rouge == Taille.Grand {
+		puts("should not compile");
+	}
+	return 0;
+}

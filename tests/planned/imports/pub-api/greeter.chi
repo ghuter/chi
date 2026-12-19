@@ -1,0 +1,19 @@
+// Public modules (signature, impl, skeleton, definition) are visible to
+// importers.
+pub Stringer :: signature {
+	string :: fun () ^u8;
+}
+
+pub HelloString :: impl Stringer {
+	string :: fun () ^u8 {
+		return "hello from impl";
+	}
+}
+
+pub SStringer :: skeleton Stringer {
+	string :: fun () ^u8 {
+		return "hello from skeleton";
+	}
+}
+
+pub AStringer :: define SStringer;

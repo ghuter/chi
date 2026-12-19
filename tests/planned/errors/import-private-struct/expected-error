@@ -1,0 +1,3 @@
+# Naming a non-pub struct from an imported file must fail.
+Secret
+private

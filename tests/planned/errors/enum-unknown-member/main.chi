@@ -1,0 +1,13 @@
+puts :: fun (text: ^u8) i32;
+
+Couleur :: enum {
+	Rouge;
+	Vert;
+	Bleu;
+}
+
+main :: fun () i32 {
+	c :: Couleur.Violet;
+	puts("should not compile");
+	return c as i32;
+}

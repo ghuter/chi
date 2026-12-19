@@ -1,0 +1,12 @@
+import "util.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	if util() != 7 {
+		puts("include-dir: fail");
+		return 1;
+	}
+	puts("include-dir: ok");
+	return 0;
+}

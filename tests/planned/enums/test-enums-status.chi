@@ -1,0 +1,10 @@
+// Casting an enum to i32 can produce the process exit status.
+Couleur :: enum {
+	Rouge = 1;
+	Vert = 2;
+	Bleu = 3;
+}
+
+main :: fun () i32 {
+	return (Couleur.Bleu) as i32;
+}

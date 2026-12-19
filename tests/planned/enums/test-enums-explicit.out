@@ -1,0 +1,4 @@
+warn
+retry
+fatal
+enums: explicit ok

@@ -1,0 +1,9 @@
+import "helper.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	s :: Secret { x: 1 };
+	puts("should not compile");
+	return s.x;
+}

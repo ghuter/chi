@@ -1,0 +1,67 @@
+// Monomorphized by-value generics: each concrete type argument produces a
+// specialized vtable, struct set and skeleton functions. Generic values can be
+// stored, copied, passed and returned by value.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+// A generic signature with a by-value field, parameters and return type.
+Box :: signature [T] {
+	Cell :: struct {
+		value: T;
+	}
+
+	make :: fun (v: T) Cell;
+	get :: fun (c: Cell) T;
+	set :: fun (p: ^Cell, v: T) i32;
+}
+
+// One skeleton, two concrete instantiations.
+SBox :: skeleton Box {
+	make :: fun (v: T) Cell {
+		return Cell { value: v };
+	}
+
+	get :: fun (c: Cell) T {
+		return c.value;
+	}
+
+	set :: fun (p: ^Cell, v: T) i32 {
+		(^p).value = v;
+		return 0;
+	}
+}
+
+I32Box :: define SBox [i32];
+PointBox :: define SBox [Point];
+
+main :: fun () i32 {
+	ci :: I32Box.make(42);
+	if ci.value != 42 || I32Box.get(ci) != 42 {
+		puts("i32 box failed");
+		return 1;
+	}
+	I32Box.set(@ci, 55);
+
+	p :: Point { x: 3, y: 4 };
+	cp :: PointBox.make(p);
+	if cp.value.x != 3 || cp.value.y != 4 {
+		puts("point box failed");
+		return 1;
+	}
+	updated :: Point { x: 7, y: 8 };
+	PointBox.set(@cp, updated);
+	if PointBox.get(cp).x != 7 || PointBox.get(cp).y != 8 {
+		puts("point update failed");
+		return 1;
+	}
+	if I32Box.get(ci) != 55 {
+		puts("i32 update failed");
+		return 1;
+	}
+	puts("generic values ok");
+	return 0;
+}

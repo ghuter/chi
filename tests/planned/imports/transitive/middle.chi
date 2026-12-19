@@ -1,0 +1,5 @@
+import "leaf.chi";
+
+pub from_middle :: fun () i32 {
+	return from_leaf() + 1;
+}

@@ -1,0 +1,16 @@
+// Public structs, constants and functions are visible to importers.
+pub Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+pub ORIGIN :: Point { x: 0, y: 0 };
+pub VERSION :: 3;
+
+pub make_point :: fun (x: i32, y: i32) Point {
+	return Point { x: x, y: y };
+}
+
+pub sum_point :: fun (p: Point) i32 {
+	return p.x + p.y;
+}

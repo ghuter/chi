@@ -1,0 +1,13 @@
+import "alpha.chi";
+import "beta.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	if alpha() != 11 || beta() != 22 {
+		puts("same-private-name: fail");
+		return 1;
+	}
+	puts("same-private-name: ok");
+	return 0;
+}

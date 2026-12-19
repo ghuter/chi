@@ -1,0 +1,30 @@
+// Documents current deterministic behavior: dynamic globals are zero-
+// initialized before chi_init(), and initializers run in declaration order.
+// A helper called from an earlier initializer therefore observes the zero
+// value of a later dynamic global. This is the documented rule, not an error;
+// prefer declaring dependencies first.
+puts :: fun (text: ^u8) i32;
+
+earlier :: read_later();
+later := compute();
+
+read_later :: fun () i32 {
+	return later;
+}
+
+compute :: fun () i32 {
+	return 42;
+}
+
+main :: fun () i32 {
+	if earlier != 0 {
+		puts("globals zero-before-init: fail earlier");
+		return 1;
+	}
+	if later != 42 {
+		puts("globals zero-before-init: fail later");
+		return 1;
+	}
+	puts("globals zero-before-init: ok");
+	return 0;
+}

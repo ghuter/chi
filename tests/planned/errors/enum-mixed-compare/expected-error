@@ -1,0 +1,2 @@
+# Comparing two different enum types must fail.
+different enum

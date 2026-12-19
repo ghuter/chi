@@ -1,0 +1,37 @@
+// Dynamic global initializers run in source declaration order. A helper
+// called by a later initializer sees earlier runtime-initialized globals.
+puts :: fun (text: ^u8) i32;
+
+step_log := 0;
+
+next :: fun (step: i32, value: i32) i32 {
+	step_log = step_log * 10 + step;
+	return value;
+}
+
+scale :: fun () i32 {
+	return base * 2;
+}
+
+first := next(1, 10);
+second := next(2, 20);
+base :: next(3, 30);
+scaled :: scale();
+total :: next(4, first + second);
+
+main :: fun () i32 {
+	if step_log != 1234 {
+		puts("globals order: fail initializer order");
+		return 1;
+	}
+	if first != 10 || second != 20 || base != 30 || total != 30 {
+		puts("globals order: fail values");
+		return 1;
+	}
+	if scaled != 60 {
+		puts("globals order: fail helper saw earlier global");
+		return 1;
+	}
+	puts("globals order: ok");
+	return 0;
+}

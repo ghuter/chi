@@ -1,0 +1,5 @@
+// Imported by main.chi through a path relative to the importing file.
+// `pub` exports this function to importers.
+pub greeting :: fun () ^u8 {
+	return "hello from helper";
+}

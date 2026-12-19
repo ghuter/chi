@@ -1,0 +1,35 @@
+// Parenthesized struct literals in if/while conditions.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+is_origin :: fun (p: Point) bool {
+	return p.x == 0 && p.y == 0;
+}
+
+main :: fun () i32 {
+	if (Point { x: 1, y: 2 }).x != 1 {
+		puts("control struct cond: fail if literal");
+		return 1;
+	}
+	if (Point { x: 3, y: 4 }).y != 4 {
+		puts("control struct cond: fail if literal y");
+		return 1;
+	}
+	n := 0;
+	while (Point { x: 2, y: 0 }).x > n n += 1;
+	if n != 2 {
+		puts("control struct cond: fail while literal");
+		return 1;
+	}
+	if is_origin(Point { x: 0, y: 0 }) && !is_origin(Point { x: 1, y: 0 }) {
+		puts("control: struct cond ok");
+	} else {
+		puts("control struct cond: fail call");
+		return 1;
+	}
+	return 0;
+}

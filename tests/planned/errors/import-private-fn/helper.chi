@@ -1,0 +1,8 @@
+// `secret` is private: it is not visible to importers.
+secret :: fun () i32 {
+	return 7;
+}
+
+pub public_value :: fun () i32 {
+	return secret();
+}

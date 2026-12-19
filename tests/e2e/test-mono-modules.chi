@@ -1,0 +1,43 @@
+// Generic module parameters, nested bundles, skeleton sharing and impl/def
+// interoperability across instantiations.
+puts :: fun (s: ^u8) i32;
+
+Foo :: signature [T] {
+	f :: fun () T;
+}
+
+FooI32 :: impl Foo [i32] {
+	f :: fun () i32 { return 40; }
+}
+
+Hasher2 :: signature [T] (F: Foo[T]) {
+	h :: fun () T;
+}
+
+Hasher2I32 :: impl Hasher2 [i32] (F: FooI32) {
+	h :: fun () i32 { return F.f() + 1; }
+}
+
+SkeletonTest :: signature [T] (H: Hasher2[T]) {
+	value :: fun (v: T) T;
+	hash :: fun (v: T) T;
+}
+
+SSkeletonTest :: skeleton SkeletonTest {
+	value :: fun (v: T) T {
+		return v;
+	}
+
+	hash :: fun (v: T) T {
+		return H.h();
+	}
+}
+
+DefA :: define SSkeletonTest [i32] (H: Hasher2I32);
+
+main :: fun () i32 {
+	if Hasher2I32.h() != 41 { puts("fail impl nested bundle"); return 1; }
+	if DefA.value(7) != 7 || DefA.hash(7) != 41 { puts("fail def nested bundle"); return 1; }
+	puts("mono modules ok");
+	return 0;
+}

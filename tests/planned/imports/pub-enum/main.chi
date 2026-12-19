@@ -1,0 +1,21 @@
+import "color.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	s :: make_swatch(Color.Green, 2);
+	if s.color != Color.Green || s.index != 2 {
+		puts("pub enum: fail swatch");
+		return 1;
+	}
+	if !is_green(s.color) || is_green(Color.Blue) {
+		puts("pub enum: fail compare");
+		return 1;
+	}
+	if to_code(Color.Blue) != 2 || to_code(s.color) != 1 {
+		puts("pub enum: fail code");
+		return 1;
+	}
+	puts("pub enum: ok");
+	return 0;
+}

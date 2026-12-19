@@ -1,0 +1,16 @@
+import "middle.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	if from_leaf() != 40 {
+		puts("transitive: fail leaf");
+		return 1;
+	}
+	if from_middle() != 41 {
+		puts("transitive: fail middle");
+		return 1;
+	}
+	puts("transitive: ok");
+	return 0;
+}

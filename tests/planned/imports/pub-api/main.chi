@@ -1,0 +1,20 @@
+import "geometry.chi";
+import "greeter.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	p :: make_point(3, 4);
+	if sum_point(p) != 7 || p.x != 3 || p.y != 4 {
+		puts("pub api: fail geometry");
+		return 1;
+	}
+	if VERSION != 3 || ORIGIN.x != 0 || ORIGIN.y != 0 {
+		puts("pub api: fail globals");
+		return 1;
+	}
+	puts(HelloString.string());
+	puts(AStringer.string());
+	puts("pub api: ok");
+	return 0;
+}

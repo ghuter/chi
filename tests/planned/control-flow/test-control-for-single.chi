@@ -1,0 +1,44 @@
+// Single-statement for bodies without braces, including nested single-
+// statement loops and call statements as bodies.
+puts :: fun (text: ^u8) i32;
+
+sum_to :: fun (n: i32) i32 {
+	total := 0;
+	for i := 0; i < n; i += 1 total += i;
+	return total;
+}
+
+grid_sum :: fun (rows: i32, cols: i32) i32 {
+	total := 0;
+	for r := 0; r < rows; r += 1
+		for c := 0; c < cols; c += 1
+			total += r * cols + c;
+	return total;
+}
+
+add :: fun (acc: ^i32, v: i32) {
+	^acc += v;
+}
+
+call_sum :: fun (n: i32) i32 {
+	total := 0;
+	for i := 1; i <= n; i += 1 add(@total, i);
+	return total;
+}
+
+main :: fun () i32 {
+	if sum_to(5) != 10 {
+		puts("control: fail sum_to");
+		return 1;
+	}
+	if grid_sum(2, 3) != 15 {
+		puts("control: fail grid_sum");
+		return 1;
+	}
+	if call_sum(4) != 10 {
+		puts("control: fail call_sum");
+		return 1;
+	}
+	puts("control: for single ok");
+	return 0;
+}

@@ -1,0 +1,5 @@
+import "a.chi";
+
+pub from_b :: fun () i32 {
+	return 2;
+}

@@ -1,0 +1,44 @@
+// Enums used as struct fields and passed/returned by value.
+puts :: fun (text: ^u8) i32;
+
+Couleur :: enum {
+	Rouge;
+	Vert;
+	Bleu;
+}
+
+Card :: struct {
+	color: Couleur;
+	count: i32;
+}
+
+make_card :: fun (c: Couleur, n: i32) Card {
+	return Card { color: c, count: n };
+}
+
+describe :: fun (card: Card) ^u8 {
+	if card.color == Couleur.Rouge {
+		return "red";
+	} else if card.color == Couleur.Vert {
+		return "green";
+	} else {
+		return "blue";
+	}
+}
+
+main :: fun () i32 {
+	card := make_card(Couleur.Bleu, 2);
+	if card.color != Couleur.Bleu || card.count != 2 {
+		puts("enums: fail struct literal");
+		return 1;
+	}
+	card.color = Couleur.Vert;
+	card.count += 1;
+	if card.color != Couleur.Vert || card.count != 3 {
+		puts("enums: fail field assign");
+		return 1;
+	}
+	puts(describe(card));
+	puts("enums: struct ok");
+	return 0;
+}

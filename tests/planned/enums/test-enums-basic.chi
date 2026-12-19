@@ -1,0 +1,39 @@
+// Basic enum: declaration, member access, distinct type and i32 cast.
+puts :: fun (text: ^u8) i32;
+
+Couleur :: enum {
+	Rouge;
+	Vert;
+	Bleu;
+}
+
+name :: fun (c: Couleur) ^u8 {
+	if c == Couleur.Rouge {
+		return "rouge";
+	} else if c == Couleur.Vert {
+		return "vert";
+	} else {
+		return "bleu";
+	}
+}
+
+main :: fun () i32 {
+	c :: Couleur.Vert;
+	if c != Couleur.Vert || c == Couleur.Rouge || c == Couleur.Bleu {
+		puts("enums: fail compare");
+		return 1;
+	}
+	if ((Couleur.Rouge) as i32) != 0 || ((Couleur.Vert) as i32) != 1 || ((Couleur.Bleu) as i32) != 2 {
+		puts("enums: fail values");
+		return 1;
+	}
+	if ((sizeof(Couleur)) as i32) != 4 {
+		puts("enums: fail sizeof");
+		return 1;
+	}
+	puts(name(Couleur.Rouge));
+	puts(name(c));
+	puts(name(Couleur.Bleu));
+	puts("enums: ok");
+	return 0;
+}

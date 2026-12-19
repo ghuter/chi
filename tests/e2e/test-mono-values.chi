@@ -1,0 +1,94 @@
+// By-value monomorphization: scalar/struct instantiations, top-level fields,
+// pointers, subscripting and specialized recursion.
+puts :: fun (s: ^u8) i32;
+malloc :: fun (n: u64) ^u8;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+Box :: signature [T] {
+	Cell :: struct {
+		value: T;
+	}
+
+	make :: fun (v: T) Cell;
+	get :: fun (c: Cell) T;
+	set :: fun (p: ^Cell, v: T) i32;
+}
+
+SBox :: skeleton Box {
+	make :: fun (v: T) Cell {
+		return Cell { value: v };
+	}
+
+	get :: fun (c: Cell) T {
+		return c.value;
+	}
+
+	set :: fun (p: ^Cell, v: T) i32 {
+		(^p).value = v;
+		return 0;
+	}
+}
+
+B32 :: define SBox [i32];
+BPoint :: define SBox [Point];
+
+ListT :: signature [T] {
+	Node :: struct {
+		value: T;
+		next: ^Node;
+	}
+
+	empty :: fun () ^Node;
+	len :: fun (n: ^Node) i32;
+	push :: fun (v: T, next: ^Node) ^Node;
+}
+
+SList :: skeleton ListT {
+	empty :: fun () ^Node {
+		return 0 as ^Node;
+	}
+
+	len :: fun (n: ^Node) i32 {
+		if n == (0 as ^Node) {
+			return 0;
+		}
+		return 1 + len((^n).next);
+	}
+
+	push :: fun (v: T, next: ^Node) ^Node {
+		p :: (malloc(64)) as ^Node;
+		(^p).value = v;
+		(^p).next = next;
+		return p;
+	}
+}
+
+LI32 :: define SList [i32];
+LPoint :: define SList [Point];
+
+main :: fun () i32 {
+	c :: B32.make(42);
+	if c.value != 42 || B32.get(c) != 42 { puts("fail i32 box"); return 1; }
+	if B32.set(@c, 55) != 0 || B32.get(c) != 55 { puts("fail i32 set"); return 1; }
+
+	p :: Point { x: 3, y: 4 };
+	pc :: BPoint.make(p);
+	if pc.value.x != 3 || pc.value.y != 4 { puts("fail point box"); return 1; }
+	q :: Point { x: 7, y: 8 };
+	if BPoint.set(@pc, q) != 0 || pc.value.x != 7 || pc.value.y != 8 { puts("fail point set"); return 1; }
+
+	list :: LI32.push(10, LI32.push(20, LI32.push(30, LI32.empty())));
+	if LI32.len(list) != 3 { puts("fail recursive list"); return 1; }
+
+	pl :: LPoint.push(Point { x: 1, y: 2 }, LPoint.empty());
+	if LPoint.len(pl) != 1 || (^pl).value.x != 1 || (^pl).value.y != 2 {
+		puts("fail point list");
+		return 1;
+	}
+	puts("mono values ok");
+	return 0;
+}

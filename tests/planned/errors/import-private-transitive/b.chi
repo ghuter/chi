@@ -1,0 +1,8 @@
+// `hidden` is private to b.chi and must not leak transitively via a.chi.
+hidden :: fun () i32 {
+	return 2;
+}
+
+pub from_b :: fun () i32 {
+	return hidden();
+}

@@ -1,0 +1,3 @@
+# Transitive imports expose pub symbols only; `hidden` stays private to b.chi.
+hidden
+private

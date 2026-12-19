@@ -1,0 +1,3 @@
+# main.chi -> a.chi -> b.chi -> a.chi is an import cycle.
+import cycle
+a.chi

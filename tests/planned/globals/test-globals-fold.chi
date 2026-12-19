@@ -1,0 +1,41 @@
+// Constant global initializers fold references to earlier constants,
+// arithmetic, shifts, casts, sizeof and struct literals at compile time.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+N :: 10;
+M :: N * 2;
+TOTAL :: (N + M) * 2;
+NEG :: -(N + 1);
+SHIFTED :: 1 << 5;
+SIZE_I32 :: (sizeof(i32)) as i32;
+SIZE_POINT :: (sizeof(Point)) as i32;
+NARROW :: ((M as u8) as i32);
+ORIGIN :: Point { x: N, y: M };
+GREETING :: "globals";
+
+main :: fun () i32 {
+	if M != 20 || TOTAL != 60 || NEG != -11 || SHIFTED != 32 {
+		puts("globals fold: fail arithmetic");
+		return 1;
+	}
+	if SIZE_I32 != 4 || SIZE_POINT != 8 {
+		puts("globals fold: fail sizeof");
+		return 1;
+	}
+	if NARROW != 20 {
+		puts("globals fold: fail cast");
+		return 1;
+	}
+	if ORIGIN.x != 10 || ORIGIN.y != 20 {
+		puts("globals fold: fail struct");
+		return 1;
+	}
+	puts(GREETING);
+	puts("globals fold: ok");
+	return 0;
+}

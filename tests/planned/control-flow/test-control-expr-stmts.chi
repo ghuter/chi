@@ -1,0 +1,50 @@
+// Expression statements: calls, assignments, casts, field access and
+// arithmetic expressions used as statements.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+bump :: fun (p: ^i32) {
+	^p += 1;
+}
+
+main :: fun () i32 {
+	n := 0;
+	bump(@n);
+	bump(@n);
+	if n != 2 {
+		puts("control expr: fail call statements");
+		return 1;
+	}
+	n + 1;
+	n as i64;
+	n as i32;
+	if n != 2 {
+		puts("control expr: fail value discarded");
+		return 1;
+	}
+	p := Point { x: 1, y: 2 };
+	p.x;
+	p.x = 5;
+	if p.x != 5 {
+		puts("control expr: fail field statement");
+		return 1;
+	}
+	if n == 2 bump(@n);
+	else n = 0;
+	if n != 3 {
+		puts("control expr: fail if statement bodies");
+		return 1;
+	}
+	saw := 0;
+	for i := 0; i < 3; i += 1 saw += i;
+	if saw != 3 {
+		puts("control expr: fail for statement body");
+		return 1;
+	}
+	puts("control: expr stmts ok");
+	return 0;
+}

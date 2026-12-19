@@ -1,0 +1,14 @@
+// `Point` and `helper` are private to alpha.chi; beta.chi has its own
+// declarations with the same source names.
+Point :: struct {
+	x: i32;
+}
+
+helper :: fun (p: Point) i32 {
+	return p.x;
+}
+
+pub alpha :: fun () i32 {
+	p :: Point { x: 10 };
+	return helper(p) + 1;
+}

@@ -1,0 +1,2 @@
+# Assigning an enum to i32 without `as i32` must fail.
+explicit cast

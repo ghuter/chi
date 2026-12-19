@@ -1,0 +1,12 @@
+Point :: struct {
+	x: i32;
+}
+
+helper :: fun (p: Point) i32 {
+	return p.x;
+}
+
+pub beta :: fun () i32 {
+	p :: Point { x: 20 };
+	return helper(p) + 2;
+}

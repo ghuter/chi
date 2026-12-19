@@ -1,0 +1,8 @@
+import "helper.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	puts(greeting());
+	return 0;
+}
