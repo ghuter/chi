@@ -9,6 +9,20 @@
 // functions for each type.
 import "std/prelude.chi";
 
+// A more complex element type: an enum, an integer and a string pointer,
+// stored by value inside a monomorphized Vec[Task].
+Priority :: enum {
+	Low;
+	Normal;
+	High;
+}
+
+Task :: struct {
+	id: i32;
+	priority: Priority;
+	name: ^u8;
+}
+
 Compare :: signature [T] {
 	less :: fun (a: T, b: T) bool;
 }
@@ -22,6 +36,18 @@ CompareI32 :: impl Compare [i32] {
 CompareU64 :: impl Compare [u64] {
 	less :: fun (a: u64, b: u64) bool {
 		return a < b;
+	}
+}
+
+// Custom ordering for Task: higher priority first, then ascending id.
+TaskCompare :: impl Compare [Task] {
+	less :: fun (a: Task, b: Task) bool {
+		pa :: (a.priority as i32);
+		pb :: (b.priority as i32);
+		if pa != pb {
+			return pa > pb;
+		}
+		return a.id < b.id;
 	}
 }
 
@@ -76,6 +102,36 @@ SSort :: skeleton Sort {
 
 I32Sort :: define SSort [i32] (C: CompareI32);
 U64Sort :: define SSort [u64] (C: CompareU64);
+
+// The same Sort skeleton instantiated for the user-defined Task struct.
+TaskSort :: define SSort [Task] (C: TaskCompare);
+
+// Generic Vec from std/vec.chi instantiated for Task, plus a Display impl so
+// the sorted tasks can be printed with the Show skeleton from std/fmt.chi.
+TaskVec :: define SVec [Task];
+
+priority_name :: fun (priority: Priority) ^u8 {
+	if priority == Priority.High {
+		return "high";
+	} else if priority == Priority.Normal {
+		return "normal";
+	} else {
+		return "low";
+	}
+}
+
+TaskDisplay :: impl Display [Task] {
+	format :: fun (out: ^StrBuf, value: Task) {
+		sb_append(out, "#");
+		sb_append_i32(out, value.id);
+		sb_append(out, " ");
+		sb_append(out, priority_name(value.priority));
+		sb_append(out, " ");
+		sb_append(out, value.name);
+	}
+}
+
+TaskShow :: define SShow [Task] (D: TaskDisplay, W: StdoutWriter);
 
 print_values_i32 :: fun (values: ^i32, n: u64) {
 	i : u64 = 0;
@@ -162,6 +218,46 @@ main :: fun () i32 {
 		j += 1;
 	}
 	VecU64.free(@uvalues);
+
+	tasks := TaskVec.with_capacity(5 as u64);
+	if !TaskVec.push(@tasks, Task { id: 3, priority: Priority.Low, name: "refactor" })
+		|| !TaskVec.push(@tasks, Task { id: 1, priority: Priority.High, name: "ship" })
+		|| !TaskVec.push(@tasks, Task { id: 2, priority: Priority.Normal, name: "test" })
+		|| !TaskVec.push(@tasks, Task { id: 4, priority: Priority.High, name: "fix crash" })
+		|| !TaskVec.push(@tasks, Task { id: 5, priority: Priority.Normal, name: "docs" }) {
+		io_println("task push failed");
+		TaskVec.free(@tasks);
+		return 1;
+	}
+
+	io_println("tasks before:");
+	i2 : u64 = 0;
+	while i2 < TaskVec.len(@tasks) {
+		TaskShow.println((^TaskVec.get(@tasks, i2)));
+		i2 += 1;
+	}
+
+	TaskSort.sort(tasks.data, tasks.len);
+
+	io_println("tasks after:");
+	i2 = 0;
+	while i2 < TaskVec.len(@tasks) {
+		TaskShow.println((^TaskVec.get(@tasks, i2)));
+		i2 += 1;
+	}
+
+	k : u64 = 1;
+	while k < TaskVec.len(@tasks) {
+		cur := (^TaskVec.get(@tasks, k));
+		prev := (^TaskVec.get(@tasks, k - 1));
+		if TaskCompare.less(cur, prev) {
+			io_println("task sort failed");
+			TaskVec.free(@tasks);
+			return 1;
+		}
+		k += 1;
+	}
+	TaskVec.free(@tasks);
 
 	io_println("quicksort generic ok");
 	return 0;

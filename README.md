@@ -237,7 +237,7 @@ The [examples](examples) directory contains runnable, documented programs:
 | [hashmap.chi](examples/hashmap.chi) | Generic hash map with `Hasher`/`Equals` module parameters |
 | [enums.chi](examples/enums.chi) | Enum declarations, values, casts, comparisons and struct fields |
 | [generic-values.chi](examples/generic-values.chi) | Monomorphized by-value generic cells for `i32` and a struct |
-| [quicksort.chi](examples/quicksort.chi) | Generic monomorphized Quicksort skeleton with a `Compare[T]` module parameter, instantiating for `i32` and `u64` |
+| [quicksort.chi](examples/quicksort.chi) | Generic monomorphized Quicksort skeleton with a `Compare[T]` module parameter, instantiating for `i32`, `u64` and a custom `Task` struct |
 | [stdlib.chi](examples/stdlib.chi) | Standard library tour: I/O, strings, `StrBuf`, custom `Display`/`Show`, generic `Vec` |
 | [interop.chi](examples/interop.chi) | Calling C library functions through prototypes |
 

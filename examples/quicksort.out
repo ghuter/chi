@@ -6,4 +6,16 @@ before u64:
 5 1 9 3 7
 after u64:
 1 3 5 7 9
+tasks before:
+#3 low refactor
+#1 high ship
+#2 normal test
+#4 high fix crash
+#5 normal docs
+tasks after:
+#1 high ship
+#4 high fix crash
+#2 normal test
+#5 normal docs
+#3 low refactor
 quicksort generic ok
