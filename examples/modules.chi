@@ -1,0 +1,109 @@
+// Modules: signatures, implementations, skeletons and definitions.
+puts :: fun (text: ^u8) i32;
+
+// A signature declares the functions a module provides.
+Stringer :: signature {
+	string :: fun () ^u8;
+}
+
+// An implementation provides concrete code for every signature function.
+HelloStringer :: impl Stringer {
+	string :: fun () ^u8 {
+		return "Hello from an implementation";
+	}
+}
+
+// A skeleton is reusable code written against a signature.
+SStringer :: skeleton Stringer {
+	string :: fun () ^u8 {
+		return "Hello from a skeleton";
+	}
+}
+
+// A definition (alias) turns a skeleton into a concrete module.
+DefStringer :: define SStringer;
+
+// -------------------- Module parameters
+
+Printer :: signature {
+	print :: fun (text: ^u8) i32;
+}
+
+// ConsolePrinter implements Printer with the C function puts.
+ConsolePrinter :: impl Printer {
+	print :: fun (text: ^u8) i32 {
+		return puts(text);
+	}
+}
+
+// Say takes another module as a parameter; the skeleton calls it through P.
+Say :: signature (P: Printer) {
+	say :: fun (text: ^u8) i32;
+}
+
+SSay :: skeleton Say {
+	say :: fun (text: ^u8) i32 {
+		return P.print(text);
+	}
+}
+
+// Bind the module parameter P to ConsolePrinter.
+ESay :: define SSay (P: ConsolePrinter);
+
+// -------------------- Generic modules
+
+// Hasher is generic over the value type T.
+Hasher :: signature [T] {
+	hash :: fun (v: ^T) i32;
+}
+
+// HasherI32 implements Hasher for i32.
+HasherI32 :: impl Hasher [i32] {
+	hash :: fun (v: ^i32) i32 {
+		return ^v;
+	}
+}
+
+// HasherText takes a Hasher module as a parameter.
+HasherText :: signature [T] (H: Hasher[T]) {
+	hash_text :: fun (v: ^T) ^u8;
+}
+
+// The skeleton uses H.hash and works for any T and Hasher implementation.
+SHasherText :: skeleton HasherText {
+	hash_text :: fun (v: ^T) ^u8 {
+		H.hash(v);
+		return "hashed by a skeleton";
+	}
+}
+
+// Instantiate the generic skeleton for i32 and bind H to HasherI32.
+I32HasherText :: define SHasherText [i32] (H: HasherI32);
+
+// The same interface can also be implemented directly.
+I32HasherTextImpl :: impl HasherText [i32] (H: HasherI32) {
+	hash_text :: fun (v: ^i32) ^u8 {
+		H.hash(v);
+		return "hashed by an implementation";
+	}
+}
+
+main :: fun () i32 {
+	puts(HelloStringer.string());
+	puts(DefStringer.string());
+
+	a := ConsolePrinter.print("Hello from an implementation");
+	b := ESay.say("Hello from a skeleton");
+
+	value :: 42;
+	puts(I32HasherText.hash_text(@value));
+	puts(I32HasherTextImpl.hash_text(@value));
+	h := HasherI32.hash(@value);
+
+	if a < 0 || b < 0 || h != 42 {
+		puts("modules: unexpected result");
+		return 1;
+	}
+	puts("modules: ok");
+	return 0;
+}

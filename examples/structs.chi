@@ -1,0 +1,77 @@
+// Structs, pointers, casts and subscripting.
+puts :: fun (text: ^u8) i32;
+
+// A struct groups named fields.
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+// Struct literals name each field; functions can take and return structs.
+make_point :: fun (x: i32, y: i32) Point {
+	p :: Point { x: x, y: y };
+	return p;
+}
+
+sum_point :: fun (p: Point) i32 {
+	return p.x + p.y;
+}
+
+shift_point :: fun (p: Point, dx: i32, dy: i32) Point {
+	p.x += dx;
+	p.y += dy;
+	return p;
+}
+
+// `@p` takes the address of a value; `p[0]` indexes through a pointer.
+add_to_point :: fun (p: ^Point, n: i32) {
+	p[0].x += n;
+	p[0].y += n;
+}
+
+// Dereference a struct pointer before selecting its fields.
+nudge_point :: fun (p: ^Point) {
+	(^p).x += 1;
+	(^p).y += 1;
+}
+
+// `^p` dereferences a pointer; assigning through it updates the pointee.
+increment :: fun (p: ^i32) {
+	^p = ^p + 1;
+}
+
+main :: fun () i32 {
+	// Struct fields can be changed when the variable is mutable.
+	p := Point { x: 3, y: 4 };
+	p.x = 10;
+	add_to_point(@p, 5); // p = { x: 15, y: 9 }
+	nudge_point(@p);     // p = { x: 16, y: 10 }
+
+	q :: make_point(1, 2);
+	shifted :: shift_point(q, 10, 20); // shifted = { x: 11, y: 22 }
+
+	total := sum_point(p) + sum_point(shifted); // 26 + 33 = 59
+
+	// A pointer to a scalar can be dereferenced or indexed.
+	n := 5;
+	increment(@n); // n = 6
+	np :: @n;
+	np[0] = 10; // n = 10
+	value :: np[0];
+
+	// Casts: pointer to integer, integer narrowing, and back.
+	addr :: (@p) as ^u64;
+	back :: addr as ^Point;
+	narrow :: (value as i64) as i8;
+	restored :: narrow as i32;
+
+	// `sizeof` takes a value and returns the size in bytes as u64.
+	p_size :: (sizeof(p)) as u64;
+
+	if total + value + restored + back[0].x != 95 || p_size != 8 {
+		puts("structs: unexpected result");
+		return 1;
+	}
+	puts("structs: ok");
+	return 0;
+}

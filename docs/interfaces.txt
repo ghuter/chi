@@ -1,0 +1,83 @@
+A :: signature {
+	s :: struct {
+		x: i32;
+		y: i32;
+	}
+
+	f1 :: fun ();
+}
+
+struct A__s {
+	i32 x;
+	i32 y;
+};
+
+typedef void (*A_f1) (void);
+
+struct A__Functions {
+	A_f1 f1;
+};
+
+====
+
+B :: impl A {
+	f1 :: fun () {
+		puts("I'm B");
+	}
+}
+
+void B__f1(void) {
+	puts("I'm B");
+}
+
+A__Functions B_Functions {
+	.f1 = B__f1;
+};
+
+====
+
+C :: signature (X: A) {
+	f2 :: fun ();
+}
+
+typedef void (*C_f2) (C__Modules *M);
+
+struct C__Functions {
+	C_f2 f2;
+};
+
+struct C__Modules {
+	A__Functions *X;
+};
+
+===
+
+D :: skeleton C {
+	f2 :: fun() {
+		X.f1(); // ECALL ( EACCESS) if (ACCESS == param) 
+		f2(); else if ACCESS == D
+	}
+}
+
+void D__f2(C__Modules *M) {
+	...
+	M.X.f1();
+	D__f2();
+}
+
+C__Functions D__Functions = {
+	.f2 = D__f2;
+}
+
+====
+
+E :: define D (X: B);
+
+<SIGNATURE> <DEFINE_NAME>
+C__Functions E__Functions = D__Functions;
+C__Modules E__Modules = {
+	.X = B;
+}
+
+====
+

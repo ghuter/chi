@@ -1,0 +1,64 @@
+puts :: fun (ch: ^u8) i32;
+malloc :: fun (n: u64) ^u8;
+
+Hasher :: signature [T] {
+	hash :: fun (v: ^T) i32;
+}
+
+HasherI32 :: impl Hasher [i32] {
+	hash :: fun (v: ^i32) i32 {
+		return ^v;
+	}
+}
+
+HashMap :: signature [K, V] (H: Hasher[K]) {
+	Node :: struct {
+		key: ^K;
+		value: ^V;
+	}
+
+	Map :: struct {
+		head: ^Node;
+	}
+
+	make :: fun () Map;
+	insert :: fun (map: Map, key: ^K, value: ^V) Map;
+	get :: fun (map: Map, key: ^K) ^V;
+}
+
+SHashMap :: skeleton HashMap {
+	make :: fun () Map {
+		m :: Map {};
+		return m;
+	}
+
+	insert :: fun (map: Map, key: ^K, value: ^V) Map {
+		h :: H.hash(key);
+		n :: (malloc(64)) as ^Node;
+		(^n).key = key;
+		(^n).value = value;
+		map.head = n;
+		return map;
+	}
+
+	get :: fun (map: Map, key: ^K) ^V {
+		node :: ^map.head;
+		return node.value;
+	}
+}
+
+I32Map :: define SHashMap [i32, i32] (H: HasherI32);
+
+main :: fun () i32 {
+	m := I32Map.make();
+	key :: 42;
+	value :: 99;
+	m = I32Map.insert(m, @key, @value);
+	stored :: I32Map.get(m, @key);
+	if ^stored != 99 {
+		puts("fail generic hashmap");
+		return 1;
+	}
+	puts("generics ok");
+	return 0;
+}

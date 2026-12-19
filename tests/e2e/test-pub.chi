@@ -1,0 +1,35 @@
+puts :: fun (ch: ^u8) i32;
+
+pub Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+pub makePoint :: fun (x: i32, y: i32) Point {
+	return Point {x: x, y: y};
+}
+
+pub add :: fun (a: i32, b: i32) i32 {
+	return a + b;
+}
+
+pub Stringer :: signature {
+	string :: fun () ^u8;
+}
+
+pub HelloString :: impl Stringer {
+	string :: fun () ^u8 {
+		return "published";
+	}
+}
+
+main :: fun () i32 {
+	p :: makePoint(2, 3);
+	puts(HelloString.string());
+	if add(p.x, p.y) != 5 {
+		puts("fail pub add");
+		return 1;
+	}
+	puts("pub ok");
+	return 0;
+}

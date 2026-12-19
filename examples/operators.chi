@@ -1,0 +1,70 @@
+// Integer and floating-point operators.
+puts :: fun (text: ^u8) i32;
+
+// Integer arithmetic, comparisons, bitwise operators, shifts and logic.
+int_ops :: fun (a: i32, b: i32) i32 {
+	sum :: a + b;
+	diff :: a - b;
+	prod :: a * b;
+	quot :: a / b;
+	rem :: a % b;
+	neg :: -a;
+
+	// Comparisons produce `bool` values.
+	less :: a < b;
+	less_equal :: a <= b;
+	greater :: a > b;
+	greater_equal :: a >= b;
+	equal :: a == b;
+	not_equal :: a != b;
+
+	// Bitwise operators and shifts.
+	band :: a & b;
+	bor :: a | b;
+	bxor :: a ^ b;
+	inv :: ~a;
+	shl :: a << 2;
+	shr :: a >> 2;
+
+	// Logical operators combine boolean values.
+	negate :: !less;
+
+	if less && less_equal && not_equal {
+		return sum + prod + band + shl;
+	} else if greater && greater_equal {
+		return diff + rem + bor + bxor + inv + shr + neg;
+	} else if equal || negate {
+		return quot;
+	}
+	return 0;
+}
+
+// Float arithmetic and comparisons.
+float_ops :: fun (a: f64, b: f64) f64 {
+	sum :: a + b;
+	diff :: a - b;
+	prod :: a * b;
+	quot :: a / b;
+
+	less :: a < b;
+	greater_equal :: a >= b;
+	if less && greater_equal {
+		return sum;
+	} else if less {
+		return sum + prod;
+	} else {
+		return diff + quot;
+	}
+}
+
+main :: fun () i32 {
+	x := int_ops(17, 5);       // 24
+	y := float_ops(1.5, 2.25); // 7.125
+
+	if x != 24 || y < 3.0 {
+		puts("operators: unexpected result");
+		return 1;
+	}
+	puts("operators: ok");
+	return 0;
+}

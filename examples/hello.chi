@@ -1,0 +1,13 @@
+// Hello world in Chi.
+//
+// `puts` is a C standard library function declared as a prototype: a function
+// declared with `::` and no body, terminated by `;`. Chi links against the C
+// library, so the generated C can call it directly.
+puts :: fun (text: ^u8) i32;
+
+// Every standalone Chi program defines `main` returning i32. A program that
+// needs its command line may declare `main :: fun (argc: i32, argv: ^^u8) i32`.
+main :: fun () i32 {
+	puts("Hello, world!");
+	return 0;
+}

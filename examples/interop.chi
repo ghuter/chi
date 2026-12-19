@@ -1,0 +1,20 @@
+// C interoperability: declare C library functions as prototypes.
+//
+// A prototype has no body and ends with `;`. The generated C declares it with
+// external linkage, so the executable links against the C library.
+puts :: fun (text: ^u8) i32;
+strlen :: fun (text: ^u8) u64;
+
+main :: fun () i32 {
+	// Prototype calls can be used both as statements and as expressions.
+	written :: puts("Hello from C's puts");
+	length :: strlen("Chi");
+
+	if written < 0 || length != 3 {
+		puts("interop: unexpected result");
+		return 1;
+	}
+
+	puts("interop: ok");
+	return 0;
+}

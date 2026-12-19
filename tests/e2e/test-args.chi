@@ -1,0 +1,12 @@
+puts :: fun (ch: ^u8) i32;
+
+printargs :: fun (ac: i32, av: ^^u8) {
+	for i := 1; i < ac; i += 1 {
+		puts(av[i]);
+	}
+}
+
+main :: fun (ac: i32, av: ^^u8) i32 {
+	printargs(ac, av);
+	return 0;
+}

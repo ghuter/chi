@@ -8,7 +8,7 @@ BIN = lexer parser analyzer mapper c0 gen
 all: $(BIN)
 
 GEN_OBJ = fatarena.o map.o token.o lex.o parser.o analyzer.o gen.o
-gen: $(GEN_OBJ)
+gen: $(GEN_OBJ) main-c0gen.c
 	$(CC) $(CFLAGS) $(LDFLAGS) main-c0gen.c -o $@ $(GEN_OBJ)
 
 MAIN_ANALYZER_OBJ = fatarena.o token.o map.o lex.o parser.o analyzer.o
@@ -33,6 +33,9 @@ MAPPER_OBJS = mapper.o fatarena.o map.o
 mapper: $(MAPPER_OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAPPER_OBJS)
 
+c0: c0.c lib/c0.h
+	$(CC) $(CFLAGS) $(LDFLAGS) c0.c -o $@
+
 token.o: lib/token.c
 	$(CC) $(CFLAGS) -c lib/token.c -o $@
 
@@ -55,12 +58,26 @@ clean:
 	rm -f *.o
 	rm -f tests/*.err
 	rm -f tests/*.res
+	rm -f tests/*/*.err
+	rm -f tests/*/*.res
+	rm -f tests/*/*.stderr
+	rm -f tests/tests-runtime/*.o
+	rm -f tests/tests-runtime/*.bin
 
 tests: $(BIN)
 	sh tests/test.sh ./lexer tests/tests-lexer
 	sh tests/test.sh ./parser tests/tests-parser
 	sh tests/test.sh ./analyzer tests/tests-analyzer
 	sh tests/test.sh ./gen tests/tests-c0gen
+	sh tests/test-c0gen-compile.sh ./gen tests/tests-c0gen
+
+runtime-test:
+	sh tests/tests-runtime/run.sh
+
+e2e: $(BIN)
+	sh tests/e2e.sh ./chic tests/e2e examples
+
+check: tests runtime-test e2e
 
 rebuild-test:
 	sh tests/build-test.sh ./lexer tests/tests-lexer
@@ -68,5 +85,4 @@ rebuild-test:
 	sh tests/build-test.sh ./analyzer tests/tests-analyzer
 	sh tests/build-test.sh ./gen tests/tests-c0gen
 
-.PHONY: all clean format rebuild-test
-
+.PHONY: all clean format rebuild-test tests runtime-test e2e check

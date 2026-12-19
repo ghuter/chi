@@ -1,0 +1,28 @@
+puts :: fun (ch: ^u8) i32;
+
+fib :: fun (n: i32) i32 {
+	if n < 2 {
+		return n;
+	}
+	return fib(n - 1) + fib(n - 2);
+}
+
+gcd :: fun (a: i32, b: i32) i32 {
+	if b == 0 {
+		return a;
+	}
+	return gcd(b, a % b);
+}
+
+main :: fun () i32 {
+	if fib(10) != 55 {
+		puts("fail fib");
+		return 1;
+	}
+	if gcd(48, 18) != 6 {
+		puts("fail gcd");
+		return 1;
+	}
+	puts("recursion ok");
+	return 0;
+}

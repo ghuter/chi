@@ -10,5 +10,6 @@ main
 examples/*.c
 tests/*/*.res
 tests/*/*.err
+tests/*/*.stderr
 *.swp
 tags

@@ -1,0 +1,146 @@
+// ========================================
+//                Chi Code
+// ========================================
+
+// --------------------
+//   Hasher Signature
+// --------------------
+
+// Define the functions of a Hasher.
+Hasher :: signature [T] () {
+	hash :: fun (v: ^T) i32;
+}
+
+// --------------------
+//       HasherI32 
+// --------------------
+
+// Implement a `real` Hasher.
+// A new code is generated for each implementation.
+HasherI32 :: impl Hasher [i32] {
+	hash :: fun (v: ^i32) {
+		return ^x;
+	}
+}
+
+// --------------------
+//  HashMap signature
+// --------------------
+
+// Define the structures and the functions of an HashMap
+HashMap :: signature [K, V] (H: Hasher[K]) {
+	// Generic type must be used as pointer because they are translated into void*.
+	Node :: struct {
+		key: ^K;
+		value: ^V,
+	}
+
+	Map :: struct {
+		// Fields
+	}
+
+	insert :: fun (map: Map, key: ^K, value: ^V) bool;
+	get :: fun (key: ^K) ^V;
+}
+
+// --------------------
+//   HashMap skeleton
+// --------------------
+
+// Implement the skeleton
+SHashMap :: skeleton HashMap [K, V] (H: Hasher[K]) {
+	// The skeleton of the code.
+	// Use type in a generic way (i.e: it works for each possible implementation of K,V and Hasher[K]).
+	insert :: fun (map: Map, key: ^K, value: ^V) bool {
+		// Code of the function...
+		// for example:
+		H.hash(key); // is valide...
+		H.hash(value); // isn't
+	}
+
+	get :: fun (key: ^K) ^V {
+		// Code of the function
+	}
+}
+
+// --------------------
+//  HashMap definition
+// --------------------
+
+StringMap :: define SHashMap[i32, String] (H: HashI32);
+
+// ========================================
+//        The code generated in C
+// ========================================
+
+// --------------------
+//   Hasher Signature
+// --------------------
+
+// built when imported and built
+typedef int (*HashFunction)(void *v);
+typedef struct {
+	*HashFunction hash;
+} Hasher;
+
+// --------------------
+//       HasherI32 
+// --------------------
+
+// HasherI32 is a real implementation, so it has it's own code.
+HasherI32__hash(void *v) {
+	return *((int*)x);
+}
+
+// The function table of the HasherI32
+Hasher HasherI32 = (Hasher) {
+	.hash = HasherI32__hash;
+}
+
+// when imported (module prototype)
+extern Hasher HasherI32;
+
+// --------------------
+//  HashMap signature
+// --------------------
+
+typedef struct {
+	void *key;
+	void *value;
+} HashMap__Node;
+
+typedef struct {
+	// Fields...
+} HashMap__Map;
+
+typedef struct {
+	Hasher hasher;
+} HashMap__Modules;
+
+// --------------------
+//   HashMap skeleton
+// --------------------
+
+// These codes are generics for each types and hasher modules.
+bool SHashMap__insert(HashMap__Map *map, void *key, void *value) {
+	// Code ...
+}
+
+void* SHashMap__get(HashMap__Map *map, void *key) {
+	// Code ...
+}
+
+HashMap_Functions SHashMap_Functions = {
+	.insert = SHashMap__insert;
+	.get = SHashMap__get;
+};
+
+// --------------------
+//  SHashMap definition
+// --------------------
+
+HashMap__Functions StringMap_Functions = SkelMap_Functions;
+
+HashMap__Modules StringMap_Modules = {
+	.hasher = HasherI32;
+};

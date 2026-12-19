@@ -1,0 +1,206 @@
+// A generic fixed-capacity hash map built from module parameters.
+//
+// `Hasher` and `Equals` are signatures; `HasherI32` and `EqualsI32` are
+// implementations that can be plugged into the map module.
+puts :: fun (text: ^u8) i32;
+
+Hasher :: signature [T] {
+	hash :: fun (v: ^T) i32;
+}
+
+HasherI32 :: impl Hasher [i32] {
+	hash :: fun (v: ^i32) i32 {
+		return ^v;
+	}
+}
+
+Equals :: signature [T] {
+	eq :: fun (a: ^T, b: ^T) bool;
+}
+
+EqualsI32 :: impl Equals [i32] {
+	eq :: fun (a: ^i32, b: ^i32) bool {
+		return ^a == ^b;
+	}
+}
+
+// HashMap is generic over the key type K and value type V. It receives a
+// Hasher[K] and an Equals[K] module as parameters.
+HashMap :: signature [K, V] (H: Hasher[K], E: Equals[K]) {
+	// Nodes are stored in a buffer supplied by the caller.
+	Node :: struct {
+		key: ^K;
+		value: ^V;
+		hash: i32;
+	}
+
+	Map :: struct {
+		nodes: ^Node;
+		capacity: u32;
+		nnode: u32;
+	}
+
+	new_node :: fun () Node;
+	new_map :: fun (storage: ^Node, capacity: u32) Map;
+	insert :: fun (map: ^Map, key: ^K, value: ^V) bool;
+	get :: fun (map: ^Map, key: ^K) ^V;
+}
+
+// SHashMap is a skeleton: it works for every K, V, Hasher and Equals.
+// Entries are scanned by hash and then compared with E.eq; a production map
+// would add buckets and dynamic growth.
+SHashMap :: skeleton HashMap {
+	new_node :: fun () Node {
+		return Node {
+			key: 0 as ^K,
+			value: 0 as ^V,
+			hash: 0,
+		};
+	}
+
+	new_map :: fun (storage: ^Node, capacity: u32) Map {
+		return Map {
+			nodes: storage,
+			capacity: capacity,
+			nnode: 0,
+		};
+	}
+
+	insert :: fun (map: ^Map, key: ^K, value: ^V) bool {
+		h :: H.hash(key);
+		for i : u32 = 0; i < map[0].nnode; i += 1 {
+			if map[0].nodes[i].hash == h {
+				if E.eq(map[0].nodes[i].key, key) {
+					map[0].nodes[i].value = value;
+					return true;
+				}
+			}
+		}
+
+		if map[0].nnode >= map[0].capacity {
+			return false;
+		}
+
+		map[0].nodes[map[0].nnode].key = key;
+		map[0].nodes[map[0].nnode].value = value;
+		map[0].nodes[map[0].nnode].hash = h;
+		map[0].nnode += 1;
+		return true;
+	}
+
+	get :: fun (map: ^Map, key: ^K) ^V {
+		h :: H.hash(key);
+		for i : u32 = 0; i < map[0].nnode; i += 1 {
+			if map[0].nodes[i].hash == h {
+				if E.eq(map[0].nodes[i].key, key) {
+					return map[0].nodes[i].value;
+				}
+			}
+		}
+		return 0 as ^V;
+	}
+}
+
+// I32HashMap is a concrete implementation of HashMap for i32 keys and values.
+I32HashMap :: impl HashMap [i32, i32] (H: HasherI32, E: EqualsI32) {
+	new_node :: fun () Node {
+		return Node {
+			key: 0 as ^i32,
+			value: 0 as ^i32,
+			hash: 0,
+		};
+	}
+
+	new_map :: fun (storage: ^Node, capacity: u32) Map {
+		return Map {
+			nodes: storage,
+			capacity: capacity,
+			nnode: 0,
+		};
+	}
+
+	insert :: fun (map: ^Map, key: ^i32, value: ^i32) bool {
+		h :: H.hash(key);
+		for i : u32 = 0; i < map[0].nnode; i += 1 {
+			if map[0].nodes[i].hash == h {
+				if E.eq(map[0].nodes[i].key, key) {
+					map[0].nodes[i].value = value;
+					return true;
+				}
+			}
+		}
+
+		if map[0].nnode >= map[0].capacity {
+			return false;
+		}
+
+		map[0].nodes[map[0].nnode].key = key;
+		map[0].nodes[map[0].nnode].value = value;
+		map[0].nodes[map[0].nnode].hash = h;
+		map[0].nnode += 1;
+		return true;
+	}
+
+	get :: fun (map: ^Map, key: ^i32) ^i32 {
+		h :: H.hash(key);
+		for i : u32 = 0; i < map[0].nnode; i += 1 {
+			if map[0].nodes[i].hash == h {
+				if E.eq(map[0].nodes[i].key, key) {
+					return map[0].nodes[i].value;
+				}
+			}
+		}
+		return 0 as ^i32;
+	}
+}
+
+// I32Map instantiates the generic skeleton with i32 types and modules.
+I32Map :: define SHashMap [i32, i32] (H: HasherI32, E: EqualsI32);
+
+main :: fun () i32 {
+	// Storage for one entry: the Node lives on the stack and the map points to it.
+	slot :: I32Map.new_node();
+	map :: I32Map.new_map(@slot, 1);
+
+	key :: 7;
+	value :: 42;
+
+	if !I32Map.insert(@map, @key, @value) {
+		puts("hashmap: insert failed");
+		return 1;
+	}
+
+	found :: I32Map.get(@map, @key);
+	if ^found != 42 {
+		puts("hashmap: lookup failed");
+		return 1;
+	}
+
+	// Inserting an existing key replaces its value.
+	updated :: 99;
+	if !I32Map.insert(@map, @key, @updated) {
+		puts("hashmap: update failed");
+		return 1;
+	}
+	replaced :: I32Map.get(@map, @key);
+	if ^replaced != 99 {
+		puts("hashmap: update failed");
+		return 1;
+	}
+
+	// The explicit implementation can be used the same way.
+	impl_slot :: I32HashMap.new_node();
+	impl_map :: I32HashMap.new_map(@impl_slot, 1);
+	if !I32HashMap.insert(@impl_map, @key, @value) {
+		puts("hashmap: implementation failed");
+		return 1;
+	}
+	impl_found :: I32HashMap.get(@impl_map, @key);
+	if ^impl_found != 42 {
+		puts("hashmap: implementation failed");
+		return 1;
+	}
+
+	puts("hashmap: ok");
+	return 0;
+}

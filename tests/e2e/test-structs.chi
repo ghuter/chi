@@ -1,0 +1,57 @@
+puts :: fun (ch: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+Rect :: struct {
+	origin: Point;
+	w: i32;
+	h: i32;
+}
+
+makePoint :: fun (x: i32, y: i32) Point {
+	return Point {x: x, y: y};
+}
+
+move :: fun (p: ^Point, dx: i32, dy: i32) {
+	(^p).x += dx;
+	(^p).y += dy;
+}
+
+swap :: fun (a: ^i32, b: ^i32) {
+	t :: ^a;
+	^a = ^b;
+	^b = t;
+}
+
+main :: fun () i32 {
+	p :: makePoint(1, 2);
+	move(@p, 3, 4);
+	if p.x != 4 || p.y != 6 {
+		puts("fail move");
+		return 1;
+	}
+	if makePoint(5, 6).x != 5 {
+		puts("fail call access");
+		return 1;
+	}
+
+	left :: 10;
+	right :: 20;
+	swap(@left, @right);
+	if left != 20 || right != 10 {
+		puts("fail swap");
+		return 1;
+	}
+
+	r :: Rect {origin: makePoint(7, 8), w: 3, h: 4};
+	if r.origin.x + r.origin.y + r.w * r.h != 27 {
+		puts("fail nested struct");
+		return 1;
+	}
+
+	puts("structs ok");
+	return 0;
+}

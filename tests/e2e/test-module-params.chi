@@ -1,0 +1,44 @@
+puts :: fun (ch: ^u8) i32;
+
+Stringer :: signature {
+	string :: fun () ^u8;
+}
+
+HelloString :: impl Stringer {
+	string :: fun () ^u8 {
+		return "hello";
+	}
+}
+
+Greeter :: signature (S: Stringer) {
+	greet :: fun () i32;
+}
+
+SGreeter :: skeleton Greeter {
+	greet :: fun () i32 {
+		S.string();
+		return 1;
+	}
+}
+
+DG :: define SGreeter (S: HelloString);
+
+ImplGreeter :: impl Greeter (S: HelloString) {
+	greet :: fun () i32 {
+		S.string();
+		return 2;
+	}
+}
+
+main :: fun () i32 {
+	if DG.greet() != 1 {
+		puts("fail skeleton param");
+		return 1;
+	}
+	if ImplGreeter.greet() != 2 {
+		puts("fail impl param");
+		return 1;
+	}
+	puts("module params ok");
+	return 0;
+}

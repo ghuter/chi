@@ -1,0 +1,6 @@
+puts :: fun (ch: ^u8) i32;
+
+main :: fun () i32 {
+	puts("Hello, world!");
+	return 0;
+}

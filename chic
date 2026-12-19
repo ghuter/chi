@@ -4,31 +4,37 @@ me=$(basename "$0")
 base=$(dirname "$(realpath "$0")")
 
 err() { printf '%s: error: %s\n' "$me" "$*" >&2; exit 1; }
-warn() { printf '%s: warning: %s\n' "$me" "$*" >&2; }
 
 usage() {
-	printf 'usage: %s [-b] [file.chi] [-o file.out]\n' "$me" >&2
-	exit 1
+	printf 'usage: %s [-b] [-o file.c0] [file.chi]\n' "$me"
+	printf '  -b        build the generated C into an executable\n'
+	printf '  -o FILE   write the generated C to FILE\n'
+	printf '  -h        show this help\n'
 }
 
 build=0
-in=/dev/stdin
+in=
+out=
 
-while [ "$1" ]; do
+while [ $# -gt 0 ]; do
 	case $1 in
-	-h)
+	-h|--help)
 		usage
+		exit 0
 		;;
 	-b)
 		build=1
 		;;
 	-o)
 		shift
-		[ "$1" ] || usage
-		[ -f "$1" ] || warn "file already exists: $1"
+		[ $# -gt 0 ] || { usage >&2; exit 1; }
 		out=$1
 		;;
+	-*)
+		err "unknown option: $1"
+		;;
 	*)
+		[ -z "$in" ] || err "too many input files"
 		[ -f "$1" ] || err "not a file: $1"
 		in=$1
 		;;
@@ -36,22 +42,28 @@ while [ "$1" ]; do
 	shift
 done
 
-if ! [ "$out" ]; then
-	if [ "$in" = '/dev/stdin' ]; then
-		out=/dev/stdout
-		if [ $build -gt 0 ]; then
-			warn 'cannot build when reading stdin'
-			build=0
-		fi
-	else
-		out=${in%.chi}.c0
+if [ -z "$in" ]; then
+	in=/dev/stdin
+	[ -n "$out" ] || out=/dev/stdout
+	if [ "$build" -gt 0 ]; then
+		err "cannot build when reading from stdin"
 	fi
 fi
 
-if [ $build -eq 0 ]; then
-	"$base"/gen < "$in" > "$out"
-else
-	"$base"/gen < "$in" > "$out" &&
-		cc -Wno-undefined-internal -x c "$out" -o "${out%.c0}"
+if [ -z "$out" ]; then
+	out=${in%.chi}.c0
 fi
 
+if [ "$build" -eq 0 ]; then
+	"$base"/gen < "$in" > "$out" || exit 1
+	exit 0
+fi
+
+case $out in
+	*.c0) exe=${out%.c0} ;;
+	*) exe=${out}.bin ;;
+esac
+
+"$base"/gen < "$in" > "$out" || exit 1
+"${CC:-cc}" -std=gnu11 -Wno-builtin-declaration-mismatch -x c "$out" -o "$exe" || exit 1
+printf '%s: built %s\n' "$me" "$exe"

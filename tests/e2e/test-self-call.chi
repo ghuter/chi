@@ -1,0 +1,38 @@
+puts :: fun (ch: ^u8) i32;
+
+Counter :: signature {
+	sum :: fun (n: i32) i32;
+}
+
+ImplCounter :: impl Counter {
+	sum :: fun (n: i32) i32 {
+		if n <= 0 {
+			return 0;
+		}
+		return n + sum(n - 1);
+	}
+}
+
+SCounter :: skeleton Counter {
+	sum :: fun (n: i32) i32 {
+		if n <= 0 {
+			return 0;
+		}
+		return 1 + sum(n - 1);
+	}
+}
+
+D :: define SCounter;
+
+main :: fun () i32 {
+	if ImplCounter.sum(4) != 10 {
+		puts("fail impl recursion");
+		return 1;
+	}
+	if D.sum(3) != 3 {
+		puts("fail skeleton recursion");
+		return 1;
+	}
+	puts("self call ok");
+	return 0;
+}
