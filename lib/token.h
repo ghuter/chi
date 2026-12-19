@@ -79,6 +79,9 @@ typedef enum {
 	DEFINE,
 	AS,
 	PUB,
+	WHILE,
+	BREAK,
+	CONTINUE,
 	NKEYWORDS, // must be the last "keyword"
 } ETok;
 

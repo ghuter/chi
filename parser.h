@@ -1,6 +1,8 @@
 #ifndef PARSER_H
 #define PARSER_H
 
+#include <stdint.h>
+
 typedef enum {
 	MODSIGN,
 	MODIMPL,
@@ -37,6 +39,10 @@ typedef enum {
 	SBLOCK,
 	SEXPRASSIGN,
 	SSIGN,
+	SWHILE,
+	SBREAK,
+	SCONTINUE,
+	SEXPR,
 	SMODSIGN,
 	SMODIMPL,
 	SDECLMODIMPL,
@@ -54,6 +60,7 @@ typedef struct {
 	intptr type;  // ftident -> char*
 	int ptrlvl;
 	Bool cst;
+	Bool constinit; // file-scope initializer is a C constant expression
 	intptr expr; // ftast -> UnknownExpr*
 } SDecl;
 
@@ -74,6 +81,19 @@ typedef struct {
 	int nmember;
 	intptr members; // ftast -> SMember*
 } SStruct;
+
+typedef struct {
+	intptr ident; // ftident -> char*
+	intptr expr;  // ftast -> UnknownExpr* (explicit value), or -1
+	int64_t value;
+} SEnumMember;
+
+typedef struct {
+	EStmt kind;
+	intptr ident; // ftident -> char*
+	intptr members; // ftast -> SEnumMember*
+	int nmember;
+} SEnum;
 
 typedef struct {
 	EStmt kind;
@@ -109,6 +129,17 @@ typedef struct {
 	intptr stmt; // ftast -> UnknownStmt*
 	intptr nxt;  // ftast -> UnknownStmt*
 } SSeq;
+
+typedef struct {
+	EStmt kind;
+	intptr cond; // ftast -> UnknownExpr*
+	intptr stmt; // ftast -> UnknownStmt*
+} SWhile;
+
+typedef struct {
+	EStmt kind;
+	intptr expr; // ftast -> UnknownExpr*
+} SExpr;
 
 typedef struct {
 	EStmt kind;
@@ -355,6 +386,7 @@ typedef struct {
 	intptr ident; // ftident -> char*
 	intptr type; // ftident -> char*
 	int    ptrlvl;
+	Bool   enumconst;
 } EAccess;
 
 typedef struct {

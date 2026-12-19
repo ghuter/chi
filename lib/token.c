@@ -19,6 +19,9 @@ char *keywords[NKEYWORDS] = {
 	[DEFINE]    = "define",
 	[AS]        = "as",
 	[PUB]       = "pub",
+	[WHILE]     = "while",
+	[BREAK]     = "break",
+	[CONTINUE]  = "continue",
 };
 
 char *tokenstrs[NKEYWORDS] = {
@@ -41,6 +44,9 @@ char *tokenstrs[NKEYWORDS] = {
 	[DEFINE]        = "DEFINE",
 	[AS]            = "AS",
 	[PUB]           = "PUB",
+	[WHILE]         = "WHILE",
+	[BREAK]         = "BREAK",
+	[CONTINUE]      = "CONTINUE",
 
 	[INT]           = "INT",
 	[FLOAT]         = "FLOAT",
@@ -99,4 +105,3 @@ char *tokenstrs[NKEYWORDS] = {
 
 	[UNDEFINED]     = "UNDEFINED",
 };
-

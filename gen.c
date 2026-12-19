@@ -35,10 +35,23 @@ extern FatArena ftident;
 extern FatArena ftimmed;
 extern FatArena ftlit;
 extern FatArena ftsym;
+extern FatArena fttmp;
 
 extern Symbols typesym;
 
 char *hd = 0;
+
+#define MAXCONSTINIT 512
+
+typedef struct {
+	intptr ident;
+	const char *text;
+} ConstInit;
+
+static ConstInit g_constinit[MAXCONSTINIT];
+static int g_nconstinit = 0;
+static Bool g_has_dynamic_globals = 0;
+static Bool g_nosubst = 0;
 
 static const char *optype2inst[OP_NUM][NLANGTYPE] = {
 	[OP_MUL] = {
@@ -618,6 +631,17 @@ genowncall(GenCtx *ctx, intptr fnname, intptr params, int nparam, Bool constinit
 	CODEADD(")");
 }
 
+static const char*
+lookupconstinit(intptr ident)
+{
+	for (int i = g_nconstinit - 1; i >= 0; i--) {
+		if (g_constinit[i].ident == ident) {
+			return g_constinit[i].text;
+		}
+	}
+	return NULL;
+}
+
 static void
 genexpr(intptr expr, GenCtx *ctx, Bool constinit)
 {
@@ -649,6 +673,13 @@ genexpr(intptr expr, GenCtx *ctx, Bool constinit)
 		break;
 	case EMEM: {
 		Mem *mem = (Mem*) ptr;
+		if (constinit && !g_nosubst) {
+			const char *text = lookupconstinit(mem->addr);
+			if (text != NULL) {
+				CODEADD("(%s)", text);
+				break;
+			}
+		}
 		CODEADD("%s", identstr(mem->addr));
 		break;
 	}
@@ -724,11 +755,15 @@ genexpr(intptr expr, GenCtx *ctx, Bool constinit)
 	case EUNOP: {
 		EUnop *unop = (EUnop*) ptr;
 		switch (unop->op) {
-		case UOP_AT:
+		case UOP_AT: {
+			Bool save = g_nosubst;
+			g_nosubst = 1;
 			CODEADD("&(");
 			genexpr(unop->expr, ctx, constinit);
 			CODEADD(")");
+			g_nosubst = save;
 			break;
+		}
 		case UOP_DEREF:
 			CODEADD("*((");
 			gentype(unop->type, unop->ptrlvl + 1, ctx);
@@ -780,6 +815,11 @@ genexpr(intptr expr, GenCtx *ctx, Bool constinit)
 	}
 	case EACCESS: {
 		EAccess *ac = (EAccess*) ptr;
+		if (ac->enumconst) {
+			Mem *mem = (Mem*) ftptr(&ftast, ac->expr);
+			CODEADD("%s__%s", identstr(mem->addr), identstr(ac->ident));
+			break;
+		}
 		CODEADD("(");
 		genexpr(ac->expr, ctx, constinit);
 		CODEADD(").%s", identstr(ac->ident));
@@ -862,6 +902,18 @@ genstmt(intptr stmt, GenCtx *ctx, Bool constinit)
 		genstructdef((SStruct*) ptr, NULL, ctx);
 		break;
 	}
+	case SENUM: {
+		SEnum *en = (SEnum*) ptr;
+		const char *name = identstr(en->ident);
+		CODEADD("typedef i32 %s;\n", name);
+		CODEADD("enum {\n");
+		SEnumMember *members = (SEnumMember*) ftptr(&ftast, en->members);
+		for (int i = 0; i < en->nmember; i++) {
+			CODEADD("\t%s__%s = %" PRId64 ",\n", name, identstr(members[i].ident), members[i].value);
+		}
+		CODEADD("};\n");
+		break;
+	}
 	case SDECL: {
 		SDecl *decl = (SDecl*) ptr;
 		if (decl->type == PTRNIL) {
@@ -935,7 +987,11 @@ genstmt(intptr stmt, GenCtx *ctx, Bool constinit)
 	case SFOR: {
 		SFor *_for = (SFor*) ptr;
 		CODEADD("for (\n");
+		char *start1 = hd;
 		genstmt(_for->stmt1, ctx, 0);
+		if (hd == start1) {
+			CODEADD(";\n");
+		}
 		genexpr(_for->expr, ctx, 0);
 		CODEADD(";\n");
 		char *start2 = hd;
@@ -946,6 +1002,27 @@ genstmt(intptr stmt, GenCtx *ctx, Bool constinit)
 		CODEADD("\n) {\n");
 		genstmt(_for->forstmt, ctx, 0);
 		CODEADD("}\n");
+		break;
+	}
+	case SWHILE: {
+		SWhile *w = (SWhile*) ptr;
+		CODEADD("while (");
+		genexpr(w->cond, ctx, 0);
+		CODEADD(") {\n");
+		genstmt(w->stmt, ctx, 0);
+		CODEADD("}\n");
+		break;
+	}
+	case SBREAK:
+		CODEADD("break;\n");
+		break;
+	case SCONTINUE:
+		CODEADD("continue;\n");
+		break;
+	case SEXPR: {
+		SExpr *e = (SExpr*) ptr;
+		genexpr(e->expr, ctx, 0);
+		CODEADD(";\n");
 		break;
 	}
 	case SCALL: {
@@ -1077,6 +1154,9 @@ genfunbody(StmtArray *pubsym, intptr stmt, const char *prefix, SModSign *sign, G
 		CODEADD("void");
 	}
 	CODEADD(")\n{\n");
+	if (!ismodule && ismain && g_has_dynamic_globals) {
+		CODEADD("chi_init();\n");
+	}
 	genstmt(fun->stmt, ctx, 0);
 	CODEADD("}\n");
 }
@@ -1433,12 +1513,73 @@ genmod(StmtArray *pubsym)
 	CODEADD("\n");
 }
 
+static void
+genGlobalDecl(SDecl *decl)
+{
+	if (decl->constinit) {
+		gentype(decl->type, decl->ptrlvl, NULL);
+		CODEADD(" %s = ", identstr(decl->ident));
+		char *start = hd;
+		genexpr(decl->expr, NULL, 1);
+		char *end = hd;
+		CODEADD(";\n");
+
+		size_t len = (size_t)(end - start);
+		if (g_nconstinit >= MAXCONSTINIT) {
+			ERR("Too many constant globals.");
+			return;
+		}
+		int idx = ftalloc(&fttmp, len + 1);
+		if (idx < 0) {
+			ERR("Out of memory while saving a constant global initializer.");
+			return;
+		}
+		char *text = (char*) ftptr(&fttmp, idx);
+		memcpy(text, start, len);
+		text[len] = '\0';
+		g_constinit[g_nconstinit].ident = decl->ident;
+		g_constinit[g_nconstinit].text = text;
+		g_nconstinit++;
+		return;
+	}
+
+	// Non-constant globals are zero-initialized statically and assigned in
+	// declaration order by the generated chi_init() before main.
+	g_has_dynamic_globals = 1;
+	gentype(decl->type, decl->ptrlvl, NULL);
+	CODEADD(" %s;\n", identstr(decl->ident));
+}
+
+static void
+genChiInits(Symbols identsym)
+{
+	if (!g_has_dynamic_globals) {
+		return;
+	}
+	Symbol *symd = (Symbol*) ftptr(&ftsym, identsym.array);
+	CODEADD("// --- RUNTIME GLOBAL INITIALIZERS\n");
+	CODEADD("static void chi_init(void)\n{\n");
+	for (int i = 0; i < identsym.nsym; i++) {
+		SDecl *decl = (SDecl*) ftptr(&ftast, symd[i].stmt);
+		if (decl->constinit) {
+			continue;
+		}
+		CODEADD("%s = ", identstr(decl->ident));
+		genexpr(decl->expr, NULL, 0);
+		CODEADD(";\n");
+	}
+	CODEADD("}\n\n");
+}
+
 size_t
 gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols funsym, Symbols modsym[NMODSYM], StmtArray pubsym)
 {
 	hd = code;
 	g_mods = modsym;
 	g_typesym = &typesym;
+	g_nconstinit = 0;
+	g_has_dynamic_globals = 0;
+	g_nosubst = 0;
 
 	FILE *fp = 0;
 	size_t fsz = 0;
@@ -1470,7 +1611,7 @@ gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols f
 	CODEADD("// --- CONSTANTS\n");
 	Symbol *symd = (Symbol*) ftptr(&ftsym, identsym.array);
 	for (int i = 0; i < identsym.nsym; i++) {
-		genstmt(symd[i].stmt, NULL, 1);
+		genGlobalDecl((SDecl*) ftptr(&ftast, symd[i].stmt));
 	}
 	CODEADD("\n");
 
@@ -1483,6 +1624,8 @@ gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols f
 
 	genmod(&pubsym);
 	CODEADD("\n");
+
+	genChiInits(identsym);
 
 	CODEADD("// --- FUNCTIONS\n");
 	Symbol *funs = (Symbol*) ftptr(&ftsym, funsym.array);

@@ -8,6 +8,7 @@ typedef struct {
 	intptr type;
 	int    ptrlvl;
 	Bool cst;
+	Bool constinit;
 } SymInfo;
 
 // -------------------- Analyze context
@@ -54,7 +55,7 @@ void printsymbolsinfo(FILE* fd, int nsym);
 void printstmtarray(FILE *fd, StmtArray *array);
 Bool ispub(const StmtArray *pubsym, const intptr ident, const EStmt *kind);
 Bool analyseimport(StmtArray *imports);
-Bool analyzetype(SStruct *stmt);
+Bool analyzetype(UnknownStmt *stmt);
 Bool analyzeglobalcst(SDecl *decl, int nelem);
 Bool analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym);
 Bool analyzemodsign(SModSign *sign);

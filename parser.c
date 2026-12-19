@@ -109,6 +109,10 @@ const char *stmtstrs[NSTATEMENT] = {
 	[SRETURN]      = "SRETURN",
 	[SIMPORT]      = "SIMPORT",
 	[SSIGN]        = "SSIGN",
+	[SWHILE]       = "SWHILE",
+	[SBREAK]       = "SBREAK",
+	[SCONTINUE]    = "SCONTINUE",
+	[SEXPR]        = "SEXPR",
 	[SMODSIGN]     = "SMODSIGN",
 	[SMODIMPL]     = "SMODIMPL",
 	[SDECLMODIMPL] = "SDECLMODIMPL",
@@ -309,6 +313,20 @@ printstmt(FILE *fd, intptr stmt)
 		fprintf(fd, ")");
 		break;
 	}
+	case SENUM: {
+		SEnum *en = (SEnum*) ptr;
+		fprintf(fd, "%s(%s", stmtstrs[*ptr], (char*) ftptr(&ftident, en->ident));
+		SEnumMember *m = (SEnumMember*) ftptr(&ftast, en->members);
+		for (int i = 0; i < en->nmember; i++) {
+			fprintf(fd, ", %s", identstr(m[i].ident));
+			if (m[i].expr != -1) {
+				fprintf(fd, "=");
+				printexpr(fd, m[i].expr);
+			}
+		}
+		fprintf(fd, ")");
+		break;
+	}
 	case SDECL: {
 		SDecl *decl = (SDecl*) ptr;
 		if (decl->cst) {
@@ -406,6 +424,26 @@ printstmt(FILE *fd, intptr stmt)
 		printstmt(fd, _for->stmt2);
 		fprintf(fd, ", ");
 		printstmt(fd, _for->forstmt);
+		fprintf(fd, ")");
+		return;
+	}
+	case SWHILE: {
+		SWhile *w = (SWhile*) ptr;
+		fprintf(fd, "%s(", stmtstrs[*ptr]);
+		printexpr(fd, w->cond);
+		fprintf(fd, ", ");
+		printstmt(fd, w->stmt);
+		fprintf(fd, ")");
+		return;
+	}
+	case SBREAK:
+	case SCONTINUE:
+		fprintf(fd, "%s", stmtstrs[*ptr]);
+		return;
+	case SEXPR: {
+		SExpr *e = (SExpr*) ptr;
+		fprintf(fd, "%s(", stmtstrs[*ptr]);
+		printexpr(fd, e->expr);
 		fprintf(fd, ")");
 		return;
 	}
@@ -713,7 +751,9 @@ parse_stmt_return(const ETok *t, const ETok *eoe, intptr *stmt)
 	ISTOK(t[i], eoe, res);
 	if (res) {
 		ret->expr = -1;
-		i++;
+		if (t[i] == SEMICOLON) {
+			i++;
+		}
 		return i;
 	}
 
@@ -730,7 +770,9 @@ parse_stmt_return(const ETok *t, const ETok *eoe, intptr *stmt)
 		ERR("Tok(%d): %s, Eoe:", t[i], tokenstrs[t[i]]);
 		return -1;
 	}
-	i++;
+	if (t[i] == SEMICOLON) {
+		i++;
+	}
 
 	return i;
 }
@@ -786,8 +828,9 @@ parse_stmt_assignexpr(const ETok *t, const ETok *eoe, const intptr left, intptr 
 		return -1;
 	}
 
-	// consume `;`
-	i++;
+	if (t[i] == SEMICOLON) {
+		i++;
+	}
 	return i;
 }
 
@@ -842,8 +885,9 @@ parse_stmt_assign(const ETok *t, const ETok *eoe, const intptr ident, const int 
 		return -1;
 	}
 
-	// consume `;`
-	i++;
+	if (t[i] == SEMICOLON) {
+		i++;
+	}
 	return i;
 }
 
@@ -872,8 +916,9 @@ parse_stmt_call(const ETok *t, const ETok *eoe, const intptr ident, intptr *stmt
 		return -1;
 	}
 
-	// consume
-	i++;
+	if (t[i] == SEMICOLON) {
+		i++;
+	}
 	return i;
 }
 
@@ -916,6 +961,7 @@ parse_stmt_decl(const ETok *t, const ETok *eoe, const intptr ident, intptr *stmt
 	SDecl *decl = (SDecl*) ftptr(&ftast, daddr);
 	decl->kind = SDECL;
 	decl->cst = cst;
+	decl->constinit = 0;
 	decl->type = type;
 	decl->ident = ident;
 	decl->ptrlvl = ptrlvl;
@@ -927,16 +973,77 @@ parse_stmt_decl(const ETok *t, const ETok *eoe, const intptr ident, intptr *stmt
 	}
 	i += res;
 
-	// consume `;`
-	i++;
+	ISTOK(t[i], eoe, res);
+	if (!res) {
+		ERR("The declaration doesn't finish with the correct token.");
+		ERR("Tok(%d): %s, Eoe:", t[i], tokenstrs[t[i]]);
+		return -1;
+	}
+	if (t[i] == SEMICOLON) {
+		i++;
+	}
 	return i;
 }
 
 
+// Tokens which can start a single-statement body of if/while/for. Operators
+// shared with expressions (SUB, BXOR, LPAREN) are intentionally omitted:
+// parenthesize or use braces in those ambiguous cases.
+static const ETok body_start_eoe[] = {
+	LBRACES, RETURN, IF, FOR, WHILE, BREAK, CONTINUE,
+	IDENTIFIER, INT, FLOAT, LITERAL, TRUE, FALSE,
+	AT, SIZEOF, LNOT, BNOT, UNDEFINED
+};
+
+static const ETok body_eoe[] = {SEMICOLON, UNDEFINED};
+
+static const ETok for_step_eoe[] = {
+	SEMICOLON, LBRACES, RBRACES, RETURN, IF, FOR, WHILE, BREAK, CONTINUE,
+	IDENTIFIER, INT, FLOAT, LITERAL, TRUE, FALSE,
+	AT, SIZEOF, LNOT, BNOT, UNDEFINED
+};
+
+// Terminators when parsing the left side of an assignment or a standalone
+// expression statement: assignment operators plus statement/body boundaries.
+static const ETok stmt_eoe[] = {
+	ASSIGN, BAND_ASSIGN, BOR_ASSIGN, BXOR_ASSIGN, BNOT_ASSIGN,
+	LAND_ASSIGN, LOR_ASSIGN, LSHIFT_ASSIGN, RSHIFT_ASSIGN,
+	ADD_ASSIGN, SUB_ASSIGN, MUL_ASSIGN, DIV_ASSIGN, MOD_ASSIGN,
+	SEMICOLON, LBRACES, RBRACES, RETURN, IF, FOR, WHILE, BREAK, CONTINUE,
+	IDENTIFIER, INT, FLOAT, LITERAL, TRUE, FALSE,
+	AT, SIZEOF, LNOT, BNOT, UNDEFINED
+};
+
+static intptr
+new_expr_stmt(intptr expr)
+{
+	intptr saddr = ftalloc(&ftast, sizeof(SExpr));
+	SExpr *s = (SExpr*) ftptr(&ftast, saddr);
+	s->kind = SEXPR;
+	s->expr = expr;
+	return saddr;
+}
+
+static int
+finish_expr_stmt(const ETok *t, int i, const ETok *eoe, intptr expr, intptr *stmt)
+{
+	int res = 0;
+	ISTOK(t[i], eoe, res);
+	if (!res) {
+		ERR("The expression statement doesn't finish with the correct token.");
+		ERR("Tok(%d): %s, Eoe:", t[i], tokenstrs[t[i]]);
+		return -1;
+	}
+	*stmt = new_expr_stmt(expr);
+	if (t[i] == SEMICOLON) {
+		i++;
+	}
+	return i;
+}
+
 static int
 parse_stmt_if(const ETok *t, intptr *stmt)
 {
-	const ETok eoe[] = {LBRACES, UNDEFINED};
 	int i = 0;
 	int res = -1;
 
@@ -946,26 +1053,25 @@ parse_stmt_if(const ETok *t, intptr *stmt)
 	SIf *_if = (SIf*) ftptr(&ftast, iaddr);
 	_if->kind = SIF;
 
-	res = parse_expression(t + i, eoe, &_if->cond);
+	res = parse_expression(t + i, body_start_eoe, &_if->cond);
 	if (res < 0) {
-		ERR("parsing expression in a declaration statement");
+		ERR("parsing expression in a if statement");
 		return -1;
 	}
 	i += res;
 
 	intptr ifstmt = -1;
 	intptr elsestmt = -1;
-	res = parse_fun_stmt(t + i, eoe, &ifstmt, 0);
+	res = parse_fun_stmt(t + i, body_eoe, &ifstmt, 0);
 	if (res < 0) {
 		ERR("parsing statements in a if statement");
 		return -1;
 	}
 	i += res;
 
-	const ETok eoeelse[] = {SEMICOLON, UNDEFINED};
 	if (t[i] == ELSE) {
 		i++;
-		res = parse_fun_stmt(t + i, eoeelse, &elsestmt, 0);
+		res = parse_fun_stmt(t + i, body_eoe, &elsestmt, 0);
 		if (res < 0) {
 			ERR("Error when parsing the else stmt.");
 			return -1;
@@ -980,10 +1086,37 @@ parse_stmt_if(const ETok *t, intptr *stmt)
 }
 
 static int
+parse_stmt_while(const ETok *t, intptr *stmt)
+{
+	int i = 0;
+	int res = -1;
+
+	intptr waddr = ftalloc(&ftast, sizeof(SWhile));
+	*stmt = waddr;
+	SWhile *w = (SWhile*) ftptr(&ftast, waddr);
+	w->kind = SWHILE;
+
+	res = parse_expression(t + i, body_start_eoe, &w->cond);
+	if (res < 0) {
+		ERR("parsing expression in a while statement");
+		return -1;
+	}
+	i += res;
+
+	res = parse_fun_stmt(t + i, body_eoe, &w->stmt, 0);
+	if (res < 0) {
+		ERR("parsing body of a while statement");
+		return -1;
+	}
+	i += res;
+
+	return i;
+}
+
+static int
 parse_stmt_for(const ETok *t, intptr *stmt)
 {
 	const ETok eoe[] = {SEMICOLON, UNDEFINED};
-	const ETok eoe2[] = {SEMICOLON, LBRACES, UNDEFINED};
 	int i = 0;
 	int res = -1;
 	intptr stmt1, stmt2, expr, forstmt = -1;
@@ -1009,19 +1142,14 @@ parse_stmt_for(const ETok *t, intptr *stmt)
 	}
 	i++;
 
-	res = parse_fun_stmt(t + i, eoe2, &stmt2, 0);
+	res = parse_fun_stmt(t + i, for_step_eoe, &stmt2, 0);
 	if (res < 0) {
 		ERR("Error when parsing the second statement of a forloop. Exepects: `for` `stmt`; `expr` `;` `stmt` `{` stmt `}`");
 		return -1;
 	}
 	i += res;
 
-	if (t[i - 1] == LBRACES) {
-		// cancel the consume
-		i--;
-	}
-
-	res = parse_fun_stmt(t + i, eoe, &forstmt, 0);
+	res = parse_fun_stmt(t + i, body_eoe, &forstmt, 0);
 	if (res < 0) {
 		ERR("Error when parsing statements in a forloop.");
 		return -1;
@@ -1096,14 +1224,6 @@ parse_stmt_block(const ETok *t, intptr *stmt)
 	return i;
 }
 
-static const ETok assigneoe[] = {
-	ASSIGN, BAND_ASSIGN, BOR_ASSIGN,
-	BXOR_ASSIGN, BNOT_ASSIGN, LAND_ASSIGN,
-	LOR_ASSIGN, LSHIFT_ASSIGN, RSHIFT_ASSIGN,
-	ADD_ASSIGN, SUB_ASSIGN, MUL_ASSIGN,
-	DIV_ASSIGN, MOD_ASSIGN, UNDEFINED
-};
-
 static int
 parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock)
 {
@@ -1119,24 +1239,38 @@ parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock)
 	case LPAREN:
 	case BXOR: {
 		intptr expr = -1;
-		res = parse_expression(t + i, assigneoe, &expr);
+		res = parse_expression(t + i, stmt_eoe, &expr);
 		if (res < 0) {
-			ERR("Error when parsing the left part of an assign.");
+			ERR("Error when parsing an expression statement.");
 			return -1;
 		}
 		i += res;
 
-		res = parse_stmt_assignexpr(t + i, eoe, expr, stmt);
-		if (res < 0) {
-			ERR("Error when parsing the left part of an assign.");
-			return -1;
+		if (t[i] >= ASSIGN && t[i] <= MOD_ASSIGN) {
+			res = parse_stmt_assignexpr(t + i, eoe, expr, stmt);
+			if (res < 0) {
+				ERR("Error when parsing the left part of an assign.");
+				return -1;
+			}
+		} else {
+			res = finish_expr_stmt(t, i, eoe, expr, stmt);
+			if (res < 0) {
+				return -1;
+			}
+			i = res;
+			res = 0;
 		}
 		break;
 	}
-	case IDENTIFIER:
+	case IDENTIFIER: {
 		i++;
 		int ident = t[i];
 		i++;
+
+		if (t[i] == COLON) {
+			res = parse_stmt_decl(t + i, eoe, ident, stmt);
+			break;
+		}
 
 		if (t[i] >= ASSIGN && t[i] <= MOD_ASSIGN) {
 			Op op = ASSIGN2OP(t[i]);
@@ -1177,23 +1311,47 @@ parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock)
 			intptr expr = -1;
 			i -= 2;
 
-			res = parse_expression(t + i, assigneoe, &expr);
+			res = parse_expression(t + i, stmt_eoe, &expr);
 			if (res < 0) {
-				ERR("Error when parsing the left part of an assign.");
+				ERR("Error when parsing an expression statement.");
 				return -1;
 			}
 			i += res;
 
-			res = parse_stmt_assignexpr(t + i, eoe, expr, stmt);
-			if (res < 0) {
-				ERR("Error when parsing the left part of an assign.");
-				return -1;
+			if (t[i] >= ASSIGN && t[i] <= MOD_ASSIGN) {
+				res = parse_stmt_assignexpr(t + i, eoe, expr, stmt);
+				if (res < 0) {
+					ERR("Error when parsing the left part of an assign.");
+					return -1;
+				}
+			} else {
+				res = finish_expr_stmt(t, i, eoe, expr, stmt);
+				if (res < 0) {
+					return -1;
+				}
+				i = res;
+				res = 0;
 			}
 			break;
 		}
 
-		res = parse_stmt_decl(t + i, eoe, ident, stmt);
+		// Standalone expression statement beginning with an identifier.
+		int start = i - 2;
+		intptr expr = -1;
+		res = parse_expression(t + start, stmt_eoe, &expr);
+		if (res < 0) {
+			ERR("Error when parsing an expression statement.");
+			return -1;
+		}
+		i = start + res;
+		res = finish_expr_stmt(t, i, eoe, expr, stmt);
+		if (res < 0) {
+			return -1;
+		}
+		i = res;
+		res = 0;
 		break;
+	}
 	case IF: {
 		i++;
 		res = parse_stmt_if(t + i, stmt);
@@ -1202,6 +1360,30 @@ parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock)
 	case FOR: {
 		i++;
 		res = parse_stmt_for(t + i, stmt);
+		break;
+	}
+	case WHILE: {
+		i++;
+		res = parse_stmt_while(t + i, stmt);
+		break;
+	}
+	case BREAK:
+	case CONTINUE: {
+		EStmt kind = (t[i] == BREAK) ? SBREAK : SCONTINUE;
+		i++;
+		ISTOK(t[i], eoe, res);
+		if (!res) {
+			ERR("The <%s> statement doesn't finish with the correct token.", stmtstrs[kind]);
+			return -1;
+		}
+		intptr baddr = ftalloc(&ftast, sizeof(UnknownStmt));
+		UnknownStmt *b = (UnknownStmt*) ftptr(&ftast, baddr);
+		*b = kind;
+		*stmt = baddr;
+		if (t[i] == SEMICOLON) {
+			i++;
+		}
+		res = 0;
 		break;
 	}
 	case LBRACES: {
@@ -1226,8 +1408,20 @@ parse_fun_stmt(const ETok *t, const ETok *eoe, intptr *stmt, Bool wrapblock)
 			return i + (t[i] == SEMICOLON ? 1 : 0);
 		}
 
-		res = -1;
-		ERR("Unexepcted token <%s> in at the beginning of a statement.", tokenstrs[t[i]]);
+		// Standalone expression statement.
+		intptr expr = -1;
+		res = parse_expression(t + i, stmt_eoe, &expr);
+		if (res < 0) {
+			ERR("Unexpected token <%s> at the beginning of a statement.", tokenstrs[t[i]]);
+			return -1;
+		}
+		i += res;
+		res = finish_expr_stmt(t, i, eoe, expr, stmt);
+		if (res < 0) {
+			return -1;
+		}
+		i = res;
+		res = 0;
 	}
 	}
 
@@ -1743,11 +1937,73 @@ parse_toplevel_struct(const ETok *t, intptr ident, intptr *stmt)
 }
 
 static int
-parse_toplevel_enum(const ETok *t)
+parse_toplevel_enum(const ETok *t, const intptr ident, intptr *stmt)
 {
-	(void)t;
-	ERR("Enums are not supported yet.");
-	return -1;
+	const ETok eoe[] = {SEMICOLON, COMMA, RBRACES, UNDEFINED};
+	SEnumMember members[LOCALSZ] = {0};
+	int i = 0;
+	int nmember = 0;
+	int res = -1;
+
+	if (t[i] != LBRACES) {
+		ERR("Expected `{` after `enum`.");
+		return -1;
+	}
+	i++;
+
+	while (t[i] != RBRACES) {
+		if (t[i] == SEMICOLON || t[i] == COMMA) {
+			i++;
+			continue;
+		}
+		if (t[i] != IDENTIFIER) {
+			ERR("Expected an enum member identifier but found <%s>.", tokenstrs[t[i]]);
+			return -1;
+		}
+		i++;
+		intptr member_ident = t[i];
+		i++;
+		intptr expr = -1;
+		if (t[i] == ASSIGN) {
+			i++;
+			res = parse_expression(t + i, eoe, &expr);
+			if (res < 0) {
+				ERR("Error when parsing the value of enum member <%s>.", identstr(member_ident));
+				return -1;
+			}
+			i += res;
+		}
+		if (nmember >= LOCALSZ) {
+			ERR("Too many members in enum <%s>.", identstr(ident));
+			return -1;
+		}
+		members[nmember].ident = member_ident;
+		members[nmember].expr = expr;
+		members[nmember].value = 0;
+		nmember++;
+
+		if (t[i] == SEMICOLON || t[i] == COMMA) {
+			i++;
+		} else if (t[i] != RBRACES) {
+			ERR("Expected `;`, `,` or `}` after enum member <%s> but found <%s>.", identstr(member_ident), tokenstrs[t[i]]);
+			return -1;
+		}
+	}
+	i++; // consume `}`
+
+	intptr saddr = ftalloc(&ftast, sizeof(SEnum));
+	*stmt = saddr;
+	SEnum *en = (SEnum*) ftptr(&ftast, saddr);
+	en->kind = SENUM;
+	en->ident = ident;
+	en->nmember = nmember;
+	en->members = ftalloc(&ftast, sizeof(SEnumMember) * nmember);
+	SEnumMember *dst = (SEnumMember*) ftptr(&ftast, en->members);
+	if (nmember > 0) {
+		memcpy(dst, members, sizeof(SEnumMember) * nmember);
+	}
+
+	return i;
 }
 
 
@@ -2019,6 +2275,7 @@ parse_aftercall(const ETok *t, const ETok *eoe, intptr cexpr, intptr *expr)
 		ac->ident = ident;
 		ac->type = -1;
 		ac->ptrlvl = 0;
+		ac->enumconst = 0;
 
 		res = parse_aftercall(t + i, eoe, aaddr, expr);
 		if (res < 0) {
@@ -2076,6 +2333,31 @@ parse_aftercall(const ETok *t, const ETok *eoe, intptr cexpr, intptr *expr)
 		i += res;
 		return i;
 	}
+	case AS: {
+		i++;
+		intptr type = -1;
+		int ptrlvl = 0;
+
+		PTRLVL(t, i, type, ptrlvl);
+		if (type == -1) {
+			if (t[i] != IDENTIFIER) {
+				ERR("Error when parsing the type after an <AS>.");
+				return -1;
+			}
+			i++;
+			type = t[i];
+			i++;
+		}
+
+		intptr caddr = ftalloc(&ftast, sizeof(ECast));
+		*expr = caddr;
+		ECast *c = (ECast*) ftptr(&ftast, caddr);
+		c->kind = ECAST;
+		c->expr = cexpr;
+		c->type = type;
+		c->ptrlvl = ptrlvl;
+		return i;
+	}
 	default:
 		break;
 	}
@@ -2114,6 +2396,7 @@ parse_otherop(const ETok *t, const ETok *eoe, intptr *expr)
 		ac->ident = ident;
 		ac->type = -1;
 		ac->ptrlvl = 0;
+		ac->enumconst = 0;
 
 		res = parse_aftercall(t + i, eoe, aaddr, expr);
 		if (res < 0) {
@@ -2392,7 +2675,7 @@ parse_toplevel_decl(const ETok *t, intptr ident, intptr *stmt)
 		break;
 	case ENUM:
 		i++;
-		res = parse_toplevel_enum(t + i);
+		res = parse_toplevel_enum(t + i, ident, stmt);
 		if (res < 0) {
 			ERR("Error when parsing the enum: %s", identstr(ident));
 			return -1;
@@ -2463,6 +2746,7 @@ parse_toplevel_decl(const ETok *t, intptr ident, intptr *stmt)
 		decl->ident = ident;
 		decl->expr = expr;
 		decl->cst = cst;
+		decl->constinit = 0;
 		decl->type = type;
 		decl->ptrlvl = ptrlvl;
 
@@ -2624,6 +2908,15 @@ parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typ
 		}
 		case SSTRUCT: {
 			ident = ((SStruct*) stmtptr)->ident;
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+				res = 0;
+				break;
+			}
+			res = inserttopdcl(typesym, ident, stmt);
+			break;
+		}
+		case SENUM: {
+			ident = ((SEnum*) stmtptr)->ident;
 			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
 				res = 0;
 				break;

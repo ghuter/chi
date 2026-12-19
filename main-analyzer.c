@@ -160,7 +160,7 @@ main(int argc, char *argv[])
 
 	Symbol *sym = (Symbol*) ftptr(&ftsym, typesym.array);
 	for (int i = 0; i < typesym.nsym; i++) {
-		SStruct* str = (SStruct*) ftptr(&ftast, sym[i].stmt);
+		UnknownStmt* str = (UnknownStmt*) ftptr(&ftast, sym[i].stmt);
 		assert(analyzetype(str));
 	}
 
@@ -214,5 +214,4 @@ main(int argc, char *argv[])
 	}
 
 }
-
 

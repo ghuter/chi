@@ -58,6 +58,7 @@ extern Symbols genstructsym;
 extern Symbols modsym[NMODSYM];
 extern SymInfo *syminfo;
 extern int nsym;
+static int g_loopdepth = 0;
 
 
 const char* langtypestrs[NLANGTYPE] = {
@@ -390,6 +391,7 @@ insertsyminfo(int nsym, int block, SDecl *decl)
 	syminfo[nsym].type = decl->type;
 	syminfo[nsym].ptrlvl = decl->ptrlvl;
 	syminfo[nsym].cst = decl->cst;
+	syminfo[nsym].constinit = 0;
 
 	return 1;
 }
@@ -604,7 +606,7 @@ isglobal_address(intptr expr)
 
 // Constant expressions usable as C file-scope initializers by our generator.
 static Bool
-isconstexpr(intptr expr)
+isconstexpr(intptr expr, int nsym)
 {
 	if (expr == PTRNIL) {
 		return 0;
@@ -617,9 +619,18 @@ isconstexpr(intptr expr)
 	case ETRUE:
 	case EFALSE:
 		return 1;
+	case EMEM: {
+		// Only earlier constant globals which themselves have a constant
+		// C initializer can be folded into another global initializer.
+		Mem *mem = (Mem*) e;
+		SymInfo *sym = searchsyminfo(nsym, mem->addr);
+		return sym != NULL && sym->cst && sym->constinit;
+	}
+	case EACCESS:
+		return ((EAccess*) e)->enumconst;
 	case EBINOP: {
 		EBinop *b = (EBinop*) e;
-		return isconstexpr(b->left) && isconstexpr(b->right);
+		return isconstexpr(b->left, nsym) && isconstexpr(b->right, nsym);
 	}
 	case EUNOP: {
 		EUnop *u = (EUnop*) e;
@@ -632,17 +643,17 @@ isconstexpr(intptr expr)
 		if (u->op == UOP_DEREF) {
 			return 0;
 		}
-		return isconstexpr(u->expr);
+		return isconstexpr(u->expr, nsym);
 	}
 	case ECAST: {
 		ECast *c = (ECast*) e;
-		return isconstexpr(c->expr);
+		return isconstexpr(c->expr, nsym);
 	}
 	case ESTRUCT: {
 		EStruct *st = (EStruct*) e;
 		EElem *elems = (EElem*) ftptr(&ftast, st->elems);
 		for (int i = 0; i < st->nelem; i++) {
-			if (!isconstexpr(elems[i].expr)) {
+			if (!isconstexpr(elems[i].expr, nsym)) {
 				return 0;
 			}
 		}
@@ -710,8 +721,136 @@ analyseimport(StmtArray *imports)
 	return 1;
 }
 
-Bool
-analyzetype(SStruct *stmt)
+static SEnum*
+searchenumtype(intptr type)
+{
+	if (type == PTRNIL) {
+		return NULL;
+	}
+	Symbol *s = searchtopdcl(&typesym, type);
+	if (s == NULL) {
+		return NULL;
+	}
+	UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, s->stmt);
+	if (*u != SENUM) {
+		return NULL;
+	}
+	return (SEnum*) u;
+}
+
+static Bool
+isenumtype(intptr type)
+{
+	return searchenumtype(type) != NULL;
+}
+
+static Bool
+evalint(intptr expr, int64_t *out)
+{
+	if (expr == PTRNIL) {
+		return 0;
+	}
+	UnknownExpr *e = (UnknownExpr*) ftptr(&ftast, expr);
+	switch (*e) {
+	case ECSTI: {
+		Csti *c = (Csti*) e;
+		*out = *((int64_t*) ftptr(&ftimmed, c->addr));
+		return 1;
+	}
+	case EUNOP: {
+		EUnop *u = (EUnop*) e;
+		int64_t v = 0;
+		switch (u->op) {
+		case UOP_SUB:
+			if (!evalint(u->expr, &v)) return 0;
+			*out = -v;
+			return 1;
+		case UOP_BNOT:
+			if (!evalint(u->expr, &v)) return 0;
+			*out = ~v;
+			return 1;
+		case UOP_LNOT:
+			if (!evalint(u->expr, &v)) return 0;
+			*out = !v;
+			return 1;
+		default:
+			return 0;
+		}
+	}
+	case EBINOP: {
+		EBinop *b = (EBinop*) e;
+		int64_t l = 0, r = 0;
+		if (!evalint(b->left, &l) || !evalint(b->right, &r)) {
+			return 0;
+		}
+		switch (b->op) {
+		case OP_MUL: *out = l * r; return 1;
+		case OP_DIV: if (r == 0) return 0; *out = l / r; return 1;
+		case OP_MOD: if (r == 0) return 0; *out = l % r; return 1;
+		case OP_ADD: *out = l + r; return 1;
+		case OP_SUB: *out = l - r; return 1;
+		case OP_LSHIFT: if (r < 0 || r >= 64) return 0; *out = (int64_t)((uint64_t)l << r); return 1;
+		case OP_RSHIFT: if (r < 0 || r >= 64) return 0; *out = l >> r; return 1;
+		case OP_LT: *out = l < r; return 1;
+		case OP_GT: *out = l > r; return 1;
+		case OP_LE: *out = l <= r; return 1;
+		case OP_GE: *out = l >= r; return 1;
+		case OP_EQUAL: *out = l == r; return 1;
+		case OP_NEQUAL: *out = l != r; return 1;
+		case OP_BAND: *out = l & r; return 1;
+		case OP_BXOR: *out = l ^ r; return 1;
+		case OP_BOR: *out = l | r; return 1;
+		case OP_LAND: *out = l && r; return 1;
+		case OP_LOR: *out = l || r; return 1;
+		default: return 0;
+		}
+	}
+	case ECAST: {
+		ECast *c = (ECast*) e;
+		return evalint(c->expr, out);
+	}
+	default:
+		return 0;
+	}
+}
+
+static Bool
+analyzeenum(SEnum *en)
+{
+	if (isgeneric(en->ident)) {
+		ERR("Invalid enum name <%s>, one letter upper names are reserved for generic names.", identstr(en->ident));
+		return 0;
+	}
+	SEnumMember *members = (SEnumMember*) ftptr(&ftast, en->members);
+	for (int i = 0; i < en->nmember; i++) {
+		for (int j = 0; j < i; j++) {
+			if (members[i].ident == members[j].ident) {
+				ERR("Duplicate enum member <%s> in <%s>.", identstr(members[i].ident), identstr(en->ident));
+				return 0;
+			}
+		}
+	}
+	int64_t next = 0;
+	for (int i = 0; i < en->nmember; i++) {
+		int64_t val = next;
+		if (members[i].expr != -1) {
+			if (!evalint(members[i].expr, &val)) {
+				ERR("The value of enum member <%s> must be an integer constant expression.", identstr(members[i].ident));
+				return 0;
+			}
+		}
+		if (val < INT32_MIN || val > INT32_MAX) {
+			ERR("The value of enum member <%s> doesn't fit in an i32.", identstr(members[i].ident));
+			return 0;
+		}
+		members[i].value = val;
+		next = val + 1;
+	}
+	return 1;
+}
+
+static Bool
+analyzestructtype(SStruct *stmt)
 {
 	if (isgeneric(stmt->ident)) {
 		ERR("Invalid struct name <%s>, one letter upper names are reserved for generic names.", identstr(stmt->ident));
@@ -733,6 +872,20 @@ analyzetype(SStruct *stmt)
 }
 
 Bool
+analyzetype(UnknownStmt *stmt)
+{
+	switch (*stmt) {
+	case SSTRUCT:
+		return analyzestructtype((SStruct*) stmt);
+	case SENUM:
+		return analyzeenum((SEnum*) stmt);
+	default:
+		ERR("Unexpected type declaration <%s>.", stmtstrs[*stmt]);
+		return 0;
+	}
+}
+
+Bool
 analyzeglobalcst(SDecl *decl, int nelem)
 {
 	intptr type = PTRNIL;
@@ -749,18 +902,16 @@ analyzeglobalcst(SDecl *decl, int nelem)
 		return 0;
 	}
 
-	if (!isconstexpr(decl->expr)) {
-		ERR("Global declaration <%s> must be initialized by a constant expression (literals, operators, casts, struct literals or addresses of globals).", identstr(decl->ident));
-		return 0;
-	}
-
+	Bool ci = isconstexpr(decl->expr, nelem);
 	decl->type = type;
 	decl->ptrlvl = ptrlvl;
+	decl->constinit = ci;
 
 	syminfo[nelem].type = decl->type;
 	syminfo[nelem].ptrlvl = decl->ptrlvl;
 	syminfo[nelem].ident = decl->ident;
 	syminfo[nelem].cst = decl->cst;
+	syminfo[nelem].constinit = ci;
 
 	return 1;
 }
@@ -790,6 +941,11 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 
 		if (!analyzefunexpr(ctx, binop->right, &type2, &ptrlvl2, typeinfo, nsym)) {
 			ERR("Error when computing the type of a const declaration binop.");
+			return 0;
+		}
+
+		if (isenumtype(type1) || isenumtype(type2)) {
+			ERR("Enum values must be cast to an integer type with `as` before arithmetic.");
 			return 0;
 		}
 
@@ -859,6 +1015,22 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 			}
 			binop->optype = type1;
 			binop->optrlvl = ptrlvl1;
+		} else if (isenumtype(type1) || isenumtype(type2)) {
+			if (binop->op == OP_LAND || binop->op == OP_LOR) {
+				ERR("Logical operators require bool expressions.");
+				return 0;
+			}
+			if (!isenumtype(type1) || !isenumtype(type2)) {
+				ERR("Cannot compare an enum value with a non-enum value; use an explicit cast.");
+				return 0;
+			}
+			if (type1 != type2) {
+				ERR("Cannot compare values of different enum types <%s> and <%s>.", identstr(type1), identstr(type2));
+				return 0;
+			}
+			// Lower to the underlying i32 comparison helpers.
+			binop->optype = langtype2ident[I32];
+			binop->optrlvl = 0;
 		} else {
 			if (!islangtype(type1) || !islangtype(type2)) {
 				ERR("Error, comparisons can only be done on scalar types or pointers.");
@@ -892,6 +1064,11 @@ analyzebinop(AnalyzeCtx *ctx, EBinop *binop, intptr *type, int *ptrlvl, intptr t
 
 		if (!analyzefunexpr(ctx, binop->right, &type2, &ptrlvl2, typeinfo, nsym)) {
 			ERR("Error when computing the type of a const declaration binop.");
+			return 0;
+		}
+
+		if (isenumtype(type1) || isenumtype(type2)) {
+			ERR("Enum values must be cast to an integer type with `as` before bit operations.");
 			return 0;
 		}
 
@@ -1715,6 +1892,27 @@ analyzeaccess(AnalyzeCtx *ctx, EAccess *ac, intptr *type, int *ptrlvl, int nsym)
 	intptr structtype = PTRNIL;
 	int structptrlvl = 0;
 
+	UnknownExpr *base = (UnknownExpr*) ftptr(&ftast, ac->expr);
+	if (*base == EMEM) {
+		Mem *mem = (Mem*) base;
+		SEnum *en = searchenumtype(mem->addr);
+		if (en != NULL) {
+			SEnumMember *members = (SEnumMember*) ftptr(&ftast, en->members);
+			for (int i = 0; i < en->nmember; i++) {
+				if (members[i].ident == ac->ident) {
+					ac->enumconst = 1;
+					ac->type = en->ident;
+					ac->ptrlvl = 0;
+					*type = ac->type;
+					*ptrlvl = 0;
+					return 1;
+				}
+			}
+			ERR("The enum <%s> has no member <%s>.", identstr(en->ident), identstr(ac->ident));
+			return 0;
+		}
+	}
+
 	res = analyzefunexpr(ctx, ac->expr, &structtype, &structptrlvl, PTRNIL, nsym);
 	if (res == 0) {
 		ERR("Error when analyzefunexpr.");
@@ -1767,6 +1965,10 @@ analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr t
 		*type = langtype2ident[I32];
 		if (typeinfo > 0) {
 			if (!islangtype(typeinfo)) {
+				if (isenumtype(typeinfo)) {
+					ERR("Cannot implicitly convert an integer literal to enum <%s>; use an explicit cast.", identstr(typeinfo));
+					return 0;
+				}
 				ERR("The type <%s> provided by the user can't match the expression type: <%s>.", identstr(typeinfo), exprstrs[*unknown]);
 				return 0;
 			}
@@ -1858,12 +2060,15 @@ analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr t
 			return 0;
 		}
 
-		if (!islangtype(ctype) && cptrlvl < 1) {
+		Bool srcscalar = islangtype(ctype) || isenumtype(ctype);
+		Bool dstscalar = islangtype(c->type) || isenumtype(c->type);
+
+		if (!srcscalar && cptrlvl < 1) {
 			ERR("Impossible to cast a non scalare type <%s>.", identstr(ctype));
 			return 0;
 		}
 
-		if (!islangtype(c->type) && c->ptrlvl < 1) {
+		if (!dstscalar && c->ptrlvl < 1) {
 			ERR("Impossible to cast <%s> to a non scalare type <%s>.", identstr(ctype), identstr(c->type));
 			return 0;
 		}
@@ -1974,7 +2179,11 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 		}
 
 		if ((decl->type > 0) && (decl->type != type || decl->ptrlvl != ptrlvl)) {
-			ERR("Incompatible type annotation with the infered type.");
+			if (isenumtype(decl->type) || isenumtype(type)) {
+				ERR("Cannot implicitly convert <%s> to <%s>; use an explicit cast.", identstr(type), identstr(decl->type));
+			} else {
+				ERR("Incompatible type annotation with the infered type.");
+			}
 			return 0;
 		}
 
@@ -2071,19 +2280,73 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 			return 0;
 		}
 
-		if (!analyzefunexpr(ctx, f->expr, &type, &ptrlvl, PTRNIL, newnsym)) {
-			ERR("Error when analyzing the condition of a if.");
-			return 0;
-		}
+		UnknownExpr *cond = (UnknownExpr*) ftptr(&ftast, f->expr);
+		if (*cond != ENONE) {
+			if (!analyzefunexpr(ctx, f->expr, &type, &ptrlvl, PTRNIL, newnsym)) {
+				ERR("Error when analyzing the condition of a for.");
+				return 0;
+			}
 
-		if (type != langtype2ident[BOOL] ||  ptrlvl != 0) {
-			ERR("Error the for expression must be a bool expression.");
-			return 0;
+			if (type != langtype2ident[BOOL] || ptrlvl != 0) {
+				ERR("Error the for expression must be a bool expression.");
+				return 0;
+			}
 		}
 
 		newblock = newnsym;
+		g_loopdepth++;
 		if (!analyzefunstmt(ctx, fun, &newnsym, newblock, f->forstmt)) {
+			g_loopdepth--;
 			ERR("Error when analyzing the body stmt of a for.");
+			return 0;
+		}
+		g_loopdepth--;
+		return 1;
+	}
+	case SWHILE: {
+		INFO("SWHILE");
+		SWhile *w = (SWhile*) unknown;
+		intptr type;
+		int ptrlvl = 0;
+		int newnsym = *nsym;
+		int newblock = newnsym;
+
+		if (!analyzefunexpr(ctx, w->cond, &type, &ptrlvl, PTRNIL, newnsym)) {
+			ERR("Error when analyzing the condition of a while.");
+			return 0;
+		}
+		if (type != langtype2ident[BOOL] || ptrlvl != 0) {
+			ERR("Error the while expression must be a bool expression.");
+			return 0;
+		}
+
+		g_loopdepth++;
+		if (!analyzefunstmt(ctx, fun, &newnsym, newblock, w->stmt)) {
+			g_loopdepth--;
+			ERR("Error when analyzing the body stmt of a while.");
+			return 0;
+		}
+		g_loopdepth--;
+		return 1;
+	}
+	case SBREAK:
+		if (g_loopdepth <= 0) {
+			ERR("break used outside of a loop.");
+			return 0;
+		}
+		return 1;
+	case SCONTINUE:
+		if (g_loopdepth <= 0) {
+			ERR("continue used outside of a loop.");
+			return 0;
+		}
+		return 1;
+	case SEXPR: {
+		SExpr *e = (SExpr*) unknown;
+		intptr type;
+		int ptrlvl;
+		if (!analyzefunexpr(ctx, e->expr, &type, &ptrlvl, PTRNIL, *nsym)) {
+			ERR("Error when analyzing an expression statement.");
 			return 0;
 		}
 		return 1;
@@ -2251,6 +2514,7 @@ analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym)
 		syminfo[nsym].ptrlvl = member->ptrlvl;
 		syminfo[nsym].ident = member->ident;
 		syminfo[nsym].cst = 0;
+		syminfo[nsym].constinit = 0;
 		nsym++;
 		member++;
 	}
@@ -2272,6 +2536,7 @@ analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym)
 	}
 
 	int newnsym = nsym;
+	g_loopdepth = 0;
 	if (!analyzefunstmt(ctx, fun, &newnsym, newnsym, fun->stmt)) {
 		ERR("Error when analyzing the fun statements");
 		return 0;
@@ -2747,6 +3012,7 @@ impl_verify_funsig(intptr convtab, int nconv, SFun *impl, SSign *sign, int *loca
 		syminfo[*localnsym].ptrlvl = m1[i].ptrlvl;
 		syminfo[*localnsym].ident = m1[i].ident;
 		syminfo[*localnsym].cst = 0;
+		syminfo[*localnsym].constinit = 0;
 		*localnsym += 1;
 	}
 
@@ -2799,6 +3065,7 @@ impl_verify_stmts(SModImpl *impl, SModSign *sign)
 		};
 
 		// Analyze function stmt
+		g_loopdepth = 0;
 		if (!analyzefunstmt(&ctx, f1, &localnsym, localnsym, f1->stmt)) {
 			ERR("Error when analyzing fun stmt in an implementation.");
 			return 0;
@@ -2880,6 +3147,7 @@ skel_verify_sign(SFun *f, SSign *s, int *localnsym)
 		syminfo[*localnsym].ptrlvl = m1[i].ptrlvl;
 		syminfo[*localnsym].ident = m1[i].ident;
 		syminfo[*localnsym].cst = 0;
+		syminfo[*localnsym].constinit = 0;
 		*localnsym += 1;
 	}
 
@@ -2945,6 +3213,7 @@ analyzemodskel(SModSkel *skel)
 			return 0;
 		}
 
+		g_loopdepth = 0;
 		if (!analyzefunstmt(&ctx, f1, &localnsym, localnsym, f1->stmt)) {
 			ERR("Error when analyzing the function <%s> of the skel <%s>.", identstr(f1->ident), identstr(skel->ident));
 			return 0;
