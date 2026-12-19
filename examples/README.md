@@ -19,4 +19,6 @@ builds and runs the examples through `tests/e2e.sh`.
 | `structs.chi` | Struct declarations and literals, field access and assignment, pointers, casts, pointer subscripting, `sizeof` |
 | `modules.chi` | Signatures, implementations, skeletons, definitions, module parameters, generic modules |
 | `hashmap.chi` | Generic fixed-capacity hash map with `Hasher` and `Equals` module parameters, implementation, skeleton and definition |
+| `enums.chi` | Enum declarations with implicit/explicit values, `Enum.Member`, casts, comparisons and struct fields |
+| `generic-values.chi` | Monomorphized by-value generic cells instantiated with `i32` and a global struct |
 | `interop.chi` | Calling C library functions (`puts`, `strlen`) through prototypes |

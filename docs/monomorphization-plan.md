@@ -1,5 +1,13 @@
 # Monomorphization plan for by-value generics
 
+> **Status:** implemented. The naming, instantiation discovery, skeleton
+> sharing, by-value field/parameter/return lowering and C output described
+> here are in place; see [module-codegen.md](module-codegen.md) for the
+> implemented lowering. The analyzer records canonical instantiated type
+> identifiers in an instantiation registry (instead of the full `RType`
+> structure proposed below), while keeping legacy type identifiers for
+> existing analyzer snapshots.
+
 Status: implementation plan for the current `main` tree (commit `79c7aa9`).
 This document describes how Chi should replace the current `void*` erasure of
 generic types with true monomorphization, so that generic parameters can be

@@ -9,6 +9,10 @@ implementations, skeletons and definitions.
 - **Performance** - Compiles to C for high performance.
 - **Modularity** - Signatures, implementations, skeletons and aliases with
   generic parameters and module parameters.
+- **Imports and enums** - Multi-file programs with `pub` visibility and
+  distinct enum types.
+- **By-value generics** - Monomorphized generic signature instantiations with
+  specialized C structs, vtables, bundles and skeleton functions.
 - **Interoperability** - Seamless integration with existing C code and
   libraries through function prototypes.
 - **Predictable code generation** - The generated C is plain, readable and
@@ -47,6 +51,13 @@ Compile to C and build an executable:
 ```sh
 ./chic -b source.chi             # writes source.c0, builds ./source
 ./chic -b -o /tmp/prog.c0 source.chi  # writes /tmp/prog.c0, builds /tmp/prog
+```
+
+`import "path.chi";` loads another source file. Imports are searched relative
+to the importing file and any `-I DIR` directories passed to `chic`:
+
+```sh
+./chic -b -I lib -o prog.c0 main.chi
 ```
 
 The compiler itself reads from stdin and writes C to stdout:
@@ -122,8 +133,44 @@ main :: fun () i32 {
 Signatures can take generic parameters (`signature [K, V]`) and module
 parameters (`signature (H: Hasher[K])`). Module bodies can call their own
 functions (including recursively), module parameters (`H.hash(...)`) and
-top-level functions. See the [module lowering notes](docs/module-codegen.md)
+top-level functions.
+
+Generic instantiations are monomorphized: each concrete type argument (an
+integer/float/bool type, a global struct or an enum) produces concrete C types
+and functions, e.g. `HashMap__i32__i32`, `HashMap__Node__i32__i32`,
+`HashMap__i32__i32__Modules` and `SHashMap__i32__i32__insert`. Generic values
+can be stored, copied, passed and returned by value; non-generic signatures
+keep the existing names. See the [module lowering notes](docs/module-codegen.md)
 for the generated C representation.
+
+### Imports, enums and globals
+
+```chi
+import "geometry.chi";
+
+Color :: enum { Red; Green; Blue; }
+Code :: enum { Ok = 0; NotFound = 404; }
+
+N :: 10;
+M :: N * 2;            // folded into a C constant initializer
+
+make :: fun () i32 {  // runtime global initializer
+	return M;
+}
+
+R :: make();           // assigned by generated chi_init() before main
+```
+
+- `import` uses a flat public namespace: `pub` top-level declarations are
+  exported to importers (transitively through imports); other declarations
+  are private to their file and are emitted with file-mangled C names.
+- An enum is a distinct, i32-based type. Members use `Enum.Member`, support
+  optional constant integer values, compare with values of the same enum and
+  convert with explicit `as` casts.
+- Dynamic global initializers are zero-initialized first and assigned in
+  declaration order by the generated `chi_init()` at the start of `main`.
+- Control flow supports block or single-statement `if`/`else`/`for`/`while`
+  bodies, `break`, `continue`, and bare expression statements.
 
 ## Examples
 
@@ -137,6 +184,8 @@ The [examples](examples) directory contains runnable, documented programs:
 | [structs.chi](examples/structs.chi) | Structs, pointers, casts, subscripting, `sizeof` |
 | [modules.chi](examples/modules.chi) | Signatures, implementations, skeletons, definitions, module parameters |
 | [hashmap.chi](examples/hashmap.chi) | Generic hash map with `Hasher`/`Equals` module parameters |
+| [enums.chi](examples/enums.chi) | Enum declarations, values, casts, comparisons and struct fields |
+| [generic-values.chi](examples/generic-values.chi) | Monomorphized by-value generic cells for `i32` and a struct |
 | [interop.chi](examples/interop.chi) | Calling C library functions through prototypes |
 
 Build and run an example:
@@ -148,12 +197,13 @@ Build and run an example:
 
 ## Tests
 
-The test pipeline has four layers:
+The test pipeline has five layers:
 
 ```sh
 make tests        # lexer/parser/analyzer/gen snapshots + compile every generated C snapshot
 make runtime-test # 600 runtime checks on the helpers in lib/c0.h
 make e2e          # compile and run tests/e2e/*.chi and all examples/*.chi
+make feature-test # imports, enums, globals, control-flow and monomorphization fixtures
 make check        # all of the above
 ```
 
@@ -165,6 +215,9 @@ make check        # all of the above
 - End-to-end tests in `tests/e2e` are compiled with `./chic -b`, executed and
   compared against `.out` files (optional `.args`, `.in`, `.status` and `.err`
   sidecars are supported). The same runner also builds and runs every example.
+- `tests/planned` contains feature fixtures and negative compile tests
+  (expected diagnostic substrings, import cycles, privacy, visibility,
+  enums/generics). Run them with `make feature-test`.
 - Regenerate snapshots after an intentional output change with
   `make rebuild-test`.
 
@@ -182,21 +235,37 @@ make check        # all of the above
 | `chic` | User-facing compile/build driver |
 | `examples/` | Documented example programs |
 | `tests/` | Unit, runtime and end-to-end test pipelines |
-| `docs/` | Module lowering notes and early design sketches |
+| `docs/` | Module lowering notes, monomorphization design and early sketches |
 
 ## Known limitations
 
-- `import` is parsed but file imports are not resolved yet (the compiler
-  reports an explicit error).
-- `enum` is not implemented.
-- Global declarations require constant initializers (literals, operators,
-  casts, struct literals or addresses of globals); initialize runtime state in
-  `main` or a helper function.
+- Imports use one flat public namespace; import cycles are rejected. Private
+  declarations are file-local and mangled in C. A public declaration name must
+  be unique across the whole compilation; `-I` directories are searched after
+  the importing file's directory.
+- Enum member values are integer constant expressions without references to
+  other enum members or globals; implicit values start at 0 and continue after
+  an explicit value. Enum arithmetic requires an explicit `as i32` cast;
+  values of different enums cannot be compared directly.
+- Global initializers may call functions and modules; such globals are
+  computed at runtime in source order by `chi_init()`. Globals are
+  zero-initialized before `chi_init()` runs, so avoid reading a later dynamic
+  global from an earlier initializer. Direct references to a later global in
+  an initializer are compile errors. Constant globals may be folded only from
+  earlier constant declarations (literals, operators, casts, `sizeof`, struct
+  literals, enum constants and addresses of globals).
 - Struct literals may omit fields; omitted fields are zero-initialized.
-- `if`/`for` bodies use braces, and struct literals inside conditions should be
-  parenthesized.
-- Generic types are only allowed behind pointers and are erased to `void*` in
-  the generated C.
+- `if`/`while`/`for` support single-statement bodies and blocks. Struct
+  literals inside conditions must be parenthesized, and single-statement
+  bodies starting with `-`, `^` or `(` require braces to avoid ambiguity.
+- Generic monomorphization covers signatures, skeletons, implementations and
+  definitions instantiated with concrete language types, global structs or
+  enums. Generic top-level functions and nested generic type expressions are
+  not part of the language. Generic skeleton values can be copied, passed,
+  stored and have their address taken, but arithmetic/comparisons/casts on a
+  bare generic `T` are rejected until instantiated in an implementation.
+- Diagnostics currently report compiler line numbers as 0 and do not include
+  source file/line context for imported files.
 - No implicit narrowing between numeric types; use an explicit `as` cast.
 - Integer overflow in constant folding and out-of-range shift/division
   operands follow C semantics.
