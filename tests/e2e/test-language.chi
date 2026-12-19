@@ -6,6 +6,18 @@ GREETING :: "language";
 ORIGIN :: Point {x: 1, y: 2};
 counter := 0;
 
+noop :: fun () {
+	return;
+}
+
+blockScope :: fun () i32 {
+	{
+		inner := 1;
+	}
+	inner := 2;
+	return inner;
+}
+
 Point :: struct {
 	x: i32;
 	y: i32;
@@ -46,6 +58,20 @@ main :: fun () i32 {
 	small : u8 : (300) as u8;
 	if small != 44 {
 		puts("fail cast");
+		return 1;
+	}
+
+	noop();
+	if blockScope() != 2 {
+		puts("fail block scope");
+		return 1;
+	}
+	if (sizeof(i32)) as i32 != 4 {
+		puts("fail sizeof type");
+		return 1;
+	}
+	if (sizeof(Point)) as i32 != 8 {
+		puts("fail sizeof struct");
 		return 1;
 	}
 

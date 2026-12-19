@@ -153,6 +153,10 @@ main(int argc, char *argv[])
 		return 1;
 	}
 
+	if (imports.nstmt > 0 && !analyseimport(&imports)) {
+		return 1;
+	}
+
 	// -------------------- Analyzing
 	intptr info = ftalloc(&ftsym, sizeof(SymInfo) * pagesz);
 	syminfo = (SymInfo*) ftptr(&ftsym, info);

@@ -186,8 +186,15 @@ make check        # all of the above
 
 ## Known limitations
 
-- `import` is parsed but file imports are not resolved yet.
+- `import` is parsed but file imports are not resolved yet (the compiler
+  reports an explicit error).
 - `enum` is not implemented.
+- Global declarations require constant initializers (literals, operators,
+  casts, struct literals or addresses of globals); initialize runtime state in
+  `main` or a helper function.
+- Struct literals may omit fields; omitted fields are zero-initialized.
+- `if`/`for` bodies use braces, and struct literals inside conditions should be
+  parenthesized.
 - Generic types are only allowed behind pointers and are erased to `void*` in
   the generated C.
 - No implicit narrowing between numeric types; use an explicit `as` cast.

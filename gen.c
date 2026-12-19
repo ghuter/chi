@@ -738,7 +738,11 @@ genexpr(intptr expr, GenCtx *ctx, Bool constinit)
 			break;
 		case UOP_SIZEOF:
 			CODEADD("sizeof(");
-			genexpr(unop->expr, ctx, 0);
+			if (unop->istype) {
+				gentype(unop->ttype, unop->tptrlvl, ctx);
+			} else {
+				genexpr(unop->expr, ctx, 0);
+			}
 			CODEADD(")");
 			break;
 		default:
@@ -919,6 +923,13 @@ genstmt(intptr stmt, GenCtx *ctx, Bool constinit)
 		SSeq *seq = (SSeq*) ptr;
 		genstmt(seq->stmt, ctx, 0);
 		genstmt(seq->nxt, ctx, 0);
+		break;
+	}
+	case SBLOCK: {
+		SBlock *block = (SBlock*) ptr;
+		CODEADD("{\n");
+		genstmt(block->stmt, ctx, 0);
+		CODEADD("}\n");
 		break;
 	}
 	case SFOR: {

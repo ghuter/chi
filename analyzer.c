@@ -510,6 +510,149 @@ getstructfield(SStruct *st, intptr ident)
 	return NULL;
 }
 
+// An expression is an lvalue if it denotes storage that can be assigned to
+// or whose address can be taken.
+static Bool
+islvalue_expr(intptr expr)
+{
+	if (expr == PTRNIL) {
+		return 0;
+	}
+	UnknownExpr *e = (UnknownExpr*) ftptr(&ftast, expr);
+	switch (*e) {
+	case EMEM:
+		return 1;
+	case EACCESS: {
+		EAccess *ac = (EAccess*) e;
+		return islvalue_expr(ac->expr);
+	}
+	case ESUBSCR:
+		return 1;
+	case EUNOP: {
+		EUnop *unop = (EUnop*) e;
+		return unop->op == UOP_DEREF;
+	}
+	default:
+		return 0;
+	}
+}
+
+// Verify that an assignment target is not a constant declaration. Writes
+// through pointers (dereference, subscript) are allowed even when the pointer
+// itself is constant.
+static Bool
+checkmutable(UnknownExpr *e, int nsym)
+{
+	switch (*e) {
+	case EMEM: {
+		Mem *mem = (Mem*) e;
+		SymInfo *sym = searchsyminfo(nsym, mem->addr);
+		if (sym == NULL) {
+			ERR("Use of the identifier <%s> which has never been declared.", identstr(mem->addr));
+			return 0;
+		}
+		if (sym->cst) {
+			ERR("Trying to change the value of the <%s> constant.", identstr(sym->ident));
+			return 0;
+		}
+		return 1;
+	}
+	case EACCESS: {
+		EAccess *ac = (EAccess*) e;
+		return checkmutable((UnknownExpr*) ftptr(&ftast, ac->expr), nsym);
+	}
+	case EUNOP:
+	case ESUBSCR:
+		return 1;
+	default:
+		return 1;
+	}
+}
+
+static Bool
+checkdup_members(SMember *m, int n)
+{
+	for (int i = 0; i < n; i++) {
+		for (int j = 0; j < i; j++) {
+			if (m[i].ident == m[j].ident) {
+				ERR("Duplicate member <%s>.", identstr(m[i].ident));
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+static Bool
+isglobal_address(intptr expr)
+{
+	if (expr == PTRNIL) {
+		return 0;
+	}
+	UnknownExpr *e = (UnknownExpr*) ftptr(&ftast, expr);
+	switch (*e) {
+	case EMEM:
+		return 1;
+	case EACCESS: {
+		EAccess *ac = (EAccess*) e;
+		return isglobal_address(ac->expr);
+	}
+	default:
+		return 0;
+	}
+}
+
+// Constant expressions usable as C file-scope initializers by our generator.
+static Bool
+isconstexpr(intptr expr)
+{
+	if (expr == PTRNIL) {
+		return 0;
+	}
+	UnknownExpr *e = (UnknownExpr*) ftptr(&ftast, expr);
+	switch (*e) {
+	case ECSTI:
+	case ECSTF:
+	case ECSTS:
+	case ETRUE:
+	case EFALSE:
+		return 1;
+	case EBINOP: {
+		EBinop *b = (EBinop*) e;
+		return isconstexpr(b->left) && isconstexpr(b->right);
+	}
+	case EUNOP: {
+		EUnop *u = (EUnop*) e;
+		if (u->op == UOP_SIZEOF) {
+			return 1;
+		}
+		if (u->op == UOP_AT) {
+			return isglobal_address(u->expr);
+		}
+		if (u->op == UOP_DEREF) {
+			return 0;
+		}
+		return isconstexpr(u->expr);
+	}
+	case ECAST: {
+		ECast *c = (ECast*) e;
+		return isconstexpr(c->expr);
+	}
+	case ESTRUCT: {
+		EStruct *st = (EStruct*) e;
+		EElem *elems = (EElem*) ftptr(&ftast, st->elems);
+		for (int i = 0; i < st->nelem; i++) {
+			if (!isconstexpr(elems[i].expr)) {
+				return 0;
+			}
+		}
+		return 1;
+	}
+	default:
+		return 0;
+	}
+}
+
 static Bool
 istypedefined(intptr type)
 {
@@ -543,47 +686,25 @@ searchdotchi(const char* str)
 Bool
 analyseimport(StmtArray *imports)
 {
-	static char buf[256] = {0};
-
 	intptr *stmts = (intptr*) ftptr(&ftsym, imports->stmts);
 	for (int i = 0; i < imports->nstmt; i++) {
 		SImport *import = (SImport*) ftptr(&ftast, stmts[i]);
 		assert(import->kind == SIMPORT);
 
 		const char *path = (char*) ftptr(&ftlit, import->lit);
-		if (!access(path, F_OK)) {
+		if (access(path, F_OK) != 0) {
 			ERR("The imported file \"%s\" can't be accessed.", path);
 			return 0;
 		}
 
-		strncpy(buf, path, 256 - 1);
-		int dot = searchdotchi(buf);
+		int dot = searchdotchi(path);
 		if (dot < 0) {
 			ERR("The imported file \"%s\" isn't a `.chi` file.", path);
+			return 0;
 		}
 
-
-		// ETok *tlst = (ETok*) ftptr(&fttok, 0);
-		// Tok t;
-		// do {
-		// 	t = getnext();
-		// 	ftalloc(&fttok, sizeof(Tok));
-		// 	if (t.type != SPC && t.type != NEWLINE) {
-		// 		tlst[ntok++] = t.type;
-		// 	}
-		// } while (t.type != EOI);
-
-		// // -------------------- Parsing
-		// int res = -1;
-
-		// res = parse_tokens(tlst, &signatures, &identsym, &typesym, modsym, &pubsym, &imports);
-		// if (res < 0) {
-		// 	ERR("Error when parsing tokens.");
-		// 	return 1;
-		// }
-
-
-
+		ERR("Imports are not implemented yet: \"%s\".", path);
+		return 0;
 	}
 
 	return 1;
@@ -598,6 +719,9 @@ analyzetype(SStruct *stmt)
 	}
 
 	SMember *members = (SMember*) ftptr(&ftast, stmt->members);
+	if (!checkdup_members(members, stmt->nmember)) {
+		return 0;
+	}
 	for (int i = 0; i < stmt->nmember; i++) {
 		intptr type = members[i].type;
 		if (!istypedefined(type)) {
@@ -622,6 +746,11 @@ analyzeglobalcst(SDecl *decl, int nelem)
 	if (decl->type != PTRNIL && (type != decl->type || ptrlvl != decl->ptrlvl)) {
 		ERR("The type provided by the user doesn't match the computed one.");
 		ERR("<%s  ptrlvl(%d)> != <%s ptrlvl(%d)>", identstr(decl->type), decl->ptrlvl, identstr(type), ptrlvl);
+		return 0;
+	}
+
+	if (!isconstexpr(decl->expr)) {
+		ERR("Global declaration <%s> must be initialized by a constant expression (literals, operators, casts, struct literals or addresses of globals).", identstr(decl->ident));
 		return 0;
 	}
 
@@ -894,13 +1023,7 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 			return 0;
 		}
 
-		UnknownExpr *opexpr = (UnknownExpr*) ftptr(&ftast, unop->expr);
-		Bool lvalue = (*opexpr == EMEM || *opexpr == EACCESS || *opexpr == ESUBSCR);
-		if (*opexpr == EUNOP) {
-			EUnop *inner = (EUnop*) opexpr;
-			lvalue = (inner->op == UOP_DEREF);
-		}
-		if (!lvalue) {
+		if (!islvalue_expr(unop->expr)) {
 			ERR("Cannot take the address of a non-lvalue expression.");
 			return 0;
 		}
@@ -910,6 +1033,34 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 
 		return 1;
 	case UOP_SIZEOF:
+		// Support sizeof(<type>) when the operand is an identifier that is
+		// not a variable in scope.
+		{
+			UnknownExpr *operand = (UnknownExpr*) ftptr(&ftast, unop->expr);
+			if (*operand == EMEM) {
+				Mem *mem = (Mem*) operand;
+				if (searchsyminfo(nsym, mem->addr) == NULL) {
+					intptr t = mem->addr;
+					Bool istype = (islangtype(t) || istypedefined(t));
+					if (!istype && ctx != NULL && ctx->sign != NULL) {
+						istype = (searchgenstruct(ctx->sign, t) != NULL);
+					}
+					if (!istype && searchtopdcl(&genstructsym, t) != NULL) {
+						istype = 1;
+					}
+					if (istype) {
+						unop->istype = 1;
+						unop->ttype = t;
+						unop->tptrlvl = 0;
+						unop->type = langtype2ident[U64];
+						unop->ptrlvl = 0;
+						*type = unop->type;
+						*ptrlvl = 0;
+						return 1;
+					}
+				}
+			}
+		}
 		if (!analyzefunexpr(ctx, unop->expr, &unop->type, &unop->ptrlvl, PTRNIL, nsym)) {
 			ERR("Error when computing an unop <%s>.", uopstrs[unop->op]);
 			return 0;
@@ -1016,7 +1167,14 @@ analyzestruct(AnalyzeCtx *ctx, EStruct *st, intptr *type, int nsym)
 
 	SStruct *sdecl = (SStruct*) ftptr(&ftast, sym->stmt);
 	EElem *elem = (EElem*) ftptr(&ftast, st->elems);
+	EElem *allelem = elem;
 	for (int i = 0; i < st->nelem; i++) {
+		for (int j = 0; j < i; j++) {
+			if (allelem[j].ident == elem->ident) {
+				ERR("Duplicate field <%s> in the struct literal <%s>.", identstr(elem->ident), identstr(st->ident));
+				return 0;
+			}
+		}
 		SMember* m = getstructfield(sdecl, elem->ident);
 		if (m == NULL) {
 			ERR("Error, unknown identifier <%s> in the struct <%s>", identstr(elem->ident), identstr(sdecl->ident));
@@ -1050,7 +1208,10 @@ analyzesignparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr ide
 	intptr *exprs = (intptr*) ftptr(&ftast, callparams);
 	SMember *params = (SMember*) ftptr(&ftast, fun->params);
 
-	assert(ncallparam == fun->nparam);
+	if (ncallparam != fun->nparam) {
+		ERR("The number of param (%d) in the function call of <%s> doesn't match with the signature (%d).", ncallparam, identstr(identmod), fun->nparam);
+		return 0;
+	}
 	for (int i = 0; i < ncallparam; i++) {
 		intptr realtype = PTRNIL;
 		getrealtype(params[i].type, convtab, nconv, realtype);
@@ -1137,7 +1298,10 @@ analyzeskelparams(AnalyzeCtx *ctx, intptr callparams, int ncallparam, intptr ide
 	intptr *exprs = (intptr*) ftptr(&ftast, callparams);
 	SMember *params = (SMember*) ftptr(&ftast, fun->params);
 
-	assert(ncallparam == fun->nparam);
+	if (ncallparam != fun->nparam) {
+		ERR("The number of param (%d) in the function call of <%s> doesn't match with the signature (%d).", ncallparam, identstr(identmod), fun->nparam);
+		return 0;
+	}
 	for (int i = 0; i < ncallparam; i++) {
 		intptr realtype = params[i].type;
 		if (isgeneric(realtype)) {
@@ -1704,6 +1868,13 @@ analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr t
 			return 0;
 		}
 
+		if (!islangtype(c->type) && !isgeneric(c->type)
+		    && !istypedefined(c->type)
+		    && searchtopdcl(&genstructsym, c->type) == NULL) {
+			ERR("Cannot cast to an undefined type <%s>.", identstr(c->type));
+			return 0;
+		}
+
 		// if ((cptrlvl < 1 || c->ptrlvl < 1) && cptrlvl != c->ptrlvl) {
 		// 	ERR("Impossible to cast a <%s: ptrlvl(%d)> into <%s: ptrlvl(%d)>.", identstr(ctype), cptrlvl, identstr(c->type), c->ptrlvl);
 		// 	return 0;
@@ -1998,13 +2169,11 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 		SExprAssign *a = (SExprAssign*) unknown;
 
 		UnknownExpr *left = (UnknownExpr*) ftptr(&ftast, a->left);
-		Bool islvalue = (*left == ESUBSCR || *left == EACCESS || *left == EMEM);
-		if (*left == EUNOP) {
-			EUnop *inner = (EUnop*) left;
-			islvalue = (inner->op == UOP_DEREF);
-		}
-		if (!islvalue) {
+		if (!islvalue_expr(a->left)) {
 			ERR("Unexpected expression <%s> at the left expression of an assign.", exprstrs[*left]);
+			return 0;
+		}
+		if (!checkmutable(left, *nsym)) {
 			return 0;
 		}
 
@@ -2027,6 +2196,17 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 			return 0;
 		}
 
+		return 1;
+	}
+	case SBLOCK: {
+		INFO("SBLOCK");
+		SBlock *block = (SBlock*) unknown;
+		int newnsym = *nsym;
+		int newblock = newnsym;
+		if (!analyzefunstmt(ctx, fun, &newnsym, newblock, block->stmt)) {
+			ERR("Error when analyzing a nested block.");
+			return 0;
+		}
 		return 1;
 	}
 	default:
@@ -2059,6 +2239,9 @@ analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym)
 {
 	// Verify the params
 	SMember *member = (SMember*) ftptr(&ftast, fun->params);
+	if (!checkdup_members(member, fun->nparam)) {
+		return 0;
+	}
 	for (int i = 0; i < fun->nparam; i++) {
 		if (!istypedefined(member->type)) {
 			ERR("Param %d: <%s> used in the function <%s> but never declared", i, (char*) ftptr(&ftident, member->type), (char*) ftptr(&ftident, fun->ident));
@@ -2067,6 +2250,7 @@ analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym)
 		syminfo[nsym].type = member->type;
 		syminfo[nsym].ptrlvl = member->ptrlvl;
 		syminfo[nsym].ident = member->ident;
+		syminfo[nsym].cst = 0;
 		nsym++;
 		member++;
 	}
@@ -2142,17 +2326,17 @@ existgenerics(SGenerics *g, intptr ident)
 }
 
 static Bool
-g1containsg2(SGenerics *g1, SGenerics *g2)
+signature_args_defined(SGenerics *g1, SGenerics *g2)
 {
-	if (g1 == NULL) {
-		ERR("No generic provided.");
-		return 0;
-	}
-
 	intptr *gens = (intptr*) ftptr(&ftast, g2->generics);
 	for (int i = 0; i < g2->ngen; i++) {
-		if (!existgenerics(g1, gens[i])) {
-			ERR("%s not found.", identstr(gens[i]));
+		if (isgeneric(gens[i])) {
+			if (!existgenerics(g1, gens[i])) {
+				ERR("The generic <%s> is not provided by the enclosing signature.", identstr(gens[i]));
+				return 0;
+			}
+		} else if (!istypedefined(gens[i]) && searchtopdcl(&genstructsym, gens[i]) == NULL) {
+			ERR("The type <%s> used as a signature argument is undefined.", identstr(gens[i]));
 			return 0;
 		}
 	}
@@ -2181,7 +2365,7 @@ sign_is_generic_defined(SGenerics *g1, SSignature *s)
 	// Verify if the generics of the signatures are declared.
 	if (s->generics != PTRNIL) {
 		SGenerics *g2 = (SGenerics*) ftptr(&ftast, s->generics);
-		if (!g1containsg2(g1, g2)) {
+		if (!signature_args_defined(g1, g2)) {
 			ERR("The signature %s use a non defined generic.", identstr(s->signature));
 			return 0;
 		}
@@ -2260,6 +2444,9 @@ sign_analyze_stmt(SModSign *sign, SGenerics *g, intptr stmt)
 		// Verify members
 		if (s->nmember > 0) {
 			SMember *m = (SMember*) ftptr(&ftast, s->members);
+			if (!checkdup_members(m, s->nmember)) {
+				return 0;
+			}
 			for (int i = 0; i < s->nmember; i++) {
 				if (!sign_is_type_exist(sign, g, m[i].type, m[i].ptrlvl, 1)) {
 					ERR("Using of <%s ptrlvl(%d)> which is undefined or a generic but not a pointer.", identstr(m[i].type), m[i].ptrlvl);
@@ -2305,12 +2492,6 @@ sign_analyze_stmt(SModSign *sign, SGenerics *g, intptr stmt)
 Bool
 analyzemodsign(SModSign *sign)
 {
-	// Verify the generics.
-	if (!sign_are_generics_defined(sign->generics, sign->signatures)) {
-		ERR("The module signature <%s> isn't correct.", identstr(sign->ident));
-		return 0;
-	}
-
 	// Register every data type first so structs can refer to themselves or to
 	// a later struct of the same signature through pointers.
 	intptr* sstmt = (intptr*) ftptr(&ftast, sign->stmts);
@@ -2320,6 +2501,12 @@ analyzemodsign(SModSign *sign)
 			SStruct *s = (SStruct*) u;
 			inserttopdcl(&genstructsym, s->ident, sstmt[i]);
 		}
+	}
+
+	// Verify the generics.
+	if (!sign_are_generics_defined(sign->generics, sign->signatures)) {
+		ERR("The module signature <%s> isn't correct.", identstr(sign->ident));
+		return 0;
 	}
 
 	// Verify that there is only SSign or SStruct + analyze.
@@ -2453,8 +2640,8 @@ impl_verify_module(intptr ident, intptr modules, intptr convtab, int nconv, SMod
 		SSignature *ss1 = (SSignature*) ftptr(&ftast, s1->signs);
 		SSignature *ss2 = (SSignature*) ftptr(&ftast, s2->signs);
 		for (int i = 0; i < s1->nsign; i++) {
-			if (ss1->ident != ss2->ident) {
-				ERR("The %d module params are incompatible <%s> != <%s>", i, identstr(ss1->ident), identstr(ss2->ident));
+			if (ss1[i].ident != ss2[i].ident) {
+				ERR("The %d module params are incompatible <%s> != <%s>", i, identstr(ss1[i].ident), identstr(ss2[i].ident));
 				ERR("Incompatible module params of <%s> with its signature <%s>.", identstr(ident), identstr(sign->ident));
 				return 0;
 			}
@@ -2498,7 +2685,11 @@ impl_verify_module(intptr ident, intptr modules, intptr convtab, int nconv, SMod
 				intptr *t1 = (intptr*) ftptr(&ftast, mgengen->generics);
 				intptr *t2 = (intptr*) ftptr(&ftast, ss2gen->generics);
 				for (int j = 0; j < ss2gen->ngen; j++) {
-					if (!(searchreal(convtab, nconv, t2[j]) == t1[j])) {
+					intptr real = t2[j];
+					if (isgeneric(real)) {
+						real = searchreal(convtab, nconv, real);
+					}
+					if (real == PTRNIL || real != t1[j]) {
 						ERR("In <%s> using <%s: %s> as the signature type of <%s> but generics can't match signatures", identstr(ident), identstr(ss1[i].ident), identstr(ss1[i].signature), identstr(msign));
 						return 0;
 					}
@@ -2534,6 +2725,9 @@ impl_verify_funsig(intptr convtab, int nconv, SFun *impl, SSign *sign, int *loca
 
 	SMember *m1 = (SMember*) ftptr(&ftast, impl->params);
 	SMember *m2 = (SMember*) ftptr(&ftast, sign->params);
+	if (!checkdup_members(m1, impl->nparam)) {
+		return 0;
+	}
 	*localnsym = nsym;
 	for (int i = 0; i < impl->nparam; i++) {
 		if (m1[i].ident != m2[i].ident) {
@@ -2552,6 +2746,7 @@ impl_verify_funsig(intptr convtab, int nconv, SFun *impl, SSign *sign, int *loca
 		syminfo[*localnsym].type = m1[i].type;
 		syminfo[*localnsym].ptrlvl = m1[i].ptrlvl;
 		syminfo[*localnsym].ident = m1[i].ident;
+		syminfo[*localnsym].cst = 0;
 		*localnsym += 1;
 	}
 
@@ -2672,6 +2867,9 @@ skel_verify_sign(SFun *f, SSign *s, int *localnsym)
 
 	SMember *m1 = (SMember*) ftptr(&ftast, f->params);
 	SMember *m2 = (SMember*) ftptr(&ftast, s->params);
+	if (!checkdup_members(m1, f->nparam)) {
+		return 0;
+	}
 	for (int i = 0; i < f->nparam; i++) {
 		if (m1[i].ident != m2[i].ident || m1[i].type != m2[i].type || m1[i].ptrlvl != m2[i].ptrlvl) {
 			ERR("Unmatching param of the function <%s> with its signatured)>, %s : <%s ptrlvl(%d) != %s : <%s ptrlvl(%d)",
@@ -2681,6 +2879,7 @@ skel_verify_sign(SFun *f, SSign *s, int *localnsym)
 		syminfo[*localnsym].type = m1[i].type;
 		syminfo[*localnsym].ptrlvl = m1[i].ptrlvl;
 		syminfo[*localnsym].ident = m1[i].ident;
+		syminfo[*localnsym].cst = 0;
 		*localnsym += 1;
 	}
 
@@ -2720,14 +2919,17 @@ analyzemodskel(SModSkel *skel)
 	int i2 = 0;
 	for (int i1 = 0; i1 < skel->nstmt; i1++) {
 
-		SSign *f2 = (SSign*) ftptr(&ftast, stmt2[i2]);
-		while (f2->kind != SSIGN) {
-			i2++;
-			f2 = (SFun*) ftptr(&ftast, stmt2[i2]);
+		SSign *f2 = NULL;
+		while (1) {
 			if (i2 >= sign->nstmt) {
-				ERR("Statements of the impl are incompatible with the statements of the signature.");
+				ERR("Statements of the skeleton are incompatible with the statements of the signature.");
 				return 0;
 			}
+			f2 = (SSign*) ftptr(&ftast, stmt2[i2]);
+			if (f2->kind == SSIGN) {
+				break;
+			}
+			i2++;
 		}
 
 		SFun *f1 = (SFun*) ftptr(&ftast, stmt1[i1]);
@@ -2823,6 +3025,12 @@ analyzepub(StmtArray *pubsym)
 		// fallthrough
 		case SFUN: {
 			SSign *sign = (SSign*) unknown;
+			if (sign->type != PTRNIL && !islangtype(sign->type)) {
+				if (!ispub(pubsym, sign->type, structkind)) {
+					ERR("Error <%s> is public but its return type <%s> is not public.", identstr(sign->ident), identstr(sign->type));
+					return 0;
+				}
+			}
 			SMember *m = (SMember*) ftptr(&ftast, sign->params);
 			// verify its params are public.
 			for (int j = 0; j < sign->nparam; j++) {
@@ -2891,7 +3099,6 @@ analyzepub(StmtArray *pubsym)
 				SSignature *sign = (SSignature*) ftptr(&ftast, signs->signs);
 				for (int j = 0; j < signs->nsign; j++) {
 					if (!ispub(pubsym, sign[j].signature, implkind)) {
-						TODO("Is that useful ?");
 						ERR("The public impl <%s> use a non public module <%s>.", identstr(i->ident), identstr(sign[j].signature));
 						return 0;
 					}
@@ -2927,7 +3134,6 @@ analyzepub(StmtArray *pubsym)
 				SSignature *sign = (SSignature*) ftptr(&ftast, signs->signs);
 				for (int j = 0; j < signs->nsign; j++) {
 					if (!ispub(pubsym, sign[j].signature, implkind)) {
-						TODO("Is that useful ?");
 						ERR("The public impl <%s> use a non public module <%s>.", identstr(def->ident), identstr(sign[j].signature));
 						return 0;
 					}
@@ -2954,7 +3160,6 @@ analyzepub(StmtArray *pubsym)
 				SSignature *sign = (SSignature*) ftptr(&ftast, signs->signs);
 				for (int j = 0; j < signs->nsign; j++) {
 					if (!ispub(pubsym, sign[j].signature, implkind)) {
-						TODO("Is that useful ?");
 						ERR("The public impl <%s> use a non public module <%s>.", identstr(sign->ident), identstr(sign[j].signature));
 						return 0;
 					}
