@@ -21,8 +21,23 @@
 static int hold = 0;
 static int holdc = 0;
 static int fd = 0;
+static char lexbuf[BUFSZ];
+static char lexc;
+static int lexhd = -1;
+static ssize_t lexsz = BUFSZ;
 
 static Strimap *mpident = {0};
+
+void
+lex_reset(int newfd)
+{
+	fd = newfd;
+	hold = 0;
+	holdc = 0;
+	lexhd = -1;
+	lexsz = BUFSZ;
+	lexc = 0;
+}
 
 int
 stri_insert(Str key)
@@ -81,44 +96,39 @@ forward(void)
 static char
 peekc(void)
 {
-	static char buf[BUFSZ];
-	static char c;
-	static int hd = -1;
-	static ssize_t sz = BUFSZ;
-
 	/* return the same char until forward() is not called */
 	if (holdc) {
-		if (c == 0) {
+		if (lexc == 0) {
 			/* fprintf(stderr, "peekc(): returning EOF\n"); */
 			return EOF;
 		}
 		/* fprintf(stderr, "peekc(): hold: returning '%c'\n", c); */
-		return c;
+		return lexc;
 	}
 	holdc = 1;
 
-	if (hd < 0 || hd == sz) {
-		hd = 0;
-		sz = read(fd, buf, sizeof(buf));
-		if (sz < 0) {
+	if (lexhd < 0 || lexhd == lexsz) {
+		lexhd = 0;
+		lexsz = read(fd, lexbuf, sizeof(lexbuf));
+		if (lexsz < 0) {
 			perror("read");
 			exit(1);
 		}
-		if (sz == 0) {
-			c = EOF;
-			return c;
+		if (lexsz == 0) {
+			lexc = EOF;
+			return lexc;
 		}
 	}
-	c = buf[hd];
+	lexc = lexbuf[lexhd];
 
-	if (c == 0) {
+	if (lexc == 0) {
 		/* fprintf(stderr, "peekc(): returning EOF\n"); */
 		return EOF;
 	}
 
-	hd++;
+	lexhd++;
 	/* fprintf(stderr, "peekc(): returning '%c'\n", c); */
-	return c;
+	return lexc;
 }
 
 void

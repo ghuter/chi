@@ -2829,16 +2829,16 @@ parse_toplevel(const ETok *t, intptr *stmt, Bool *pub)
 }
 
 static Bool
-inserttopdcl(Symbols *syms, intptr ident, intptr stmt)
+inserttopdcl(Symbols *syms, intptr ident, intptr stmt, int file, Bool pub)
 {
 	Symbol *sym = (Symbol*) ftptr(&ftsym, syms->array);
 	for (int i = 0; i < syms->nsym; i++) {
-		if (ident == sym[i].ident) {
+		if (ident == sym[i].ident && (sym[i].file == file || (sym[i].pub && pub))) {
 			return 0;
 		}
 	}
 	sym[syms->nsym] = (Symbol) {
-		.ident = ident, .stmt = stmt
+		.ident = ident, .stmt = stmt, .file = file, .pub = pub
 	};
 	syms->nsym++;
 
@@ -2846,7 +2846,7 @@ inserttopdcl(Symbols *syms, intptr ident, intptr stmt)
 }
 
 static Bool
-top_ident_exists(intptr ident, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM])
+top_ident_exists(intptr ident, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM], int file, Bool pub)
 {
 	Symbols *tables[3 + NMODSYM] = {signatures, identsym, typesym};
 	for (int i = 0; i < NMODSYM; i++) {
@@ -2856,7 +2856,7 @@ top_ident_exists(intptr ident, Symbols *signatures, Symbols *identsym, Symbols *
 		Symbols *s = tables[i];
 		Symbol *sym = (Symbol*) ftptr(&ftsym, s->array);
 		for (int j = 0; j < s->nsym; j++) {
-			if (sym[j].ident == ident) {
+			if (sym[j].ident == ident && (sym[j].file == file || (sym[j].pub && pub))) {
 				return 1;
 			}
 		}
@@ -2865,7 +2865,7 @@ top_ident_exists(intptr ident, Symbols *signatures, Symbols *identsym, Symbols *
 }
 
 int
-parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM], StmtArray *pubsym, StmtArray *imports)
+parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM], StmtArray *pubsym, StmtArray *imports, int file)
 {
 	int i = 0;
 	int res = -1;
@@ -2899,42 +2899,43 @@ parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typ
 		case SDECL: {
 			SDecl* decl = ((SDecl*) stmtptr);
 			ident = decl->ident;
-			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym, file, pub)) {
 				res = 0;
 				break;
 			}
-			res = inserttopdcl(identsym, ident, stmt);
+			res = inserttopdcl(identsym, ident, stmt, file, pub);
 			break;
 		}
 		case SSTRUCT: {
 			ident = ((SStruct*) stmtptr)->ident;
-			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym, file, pub)) {
 				res = 0;
 				break;
 			}
-			res = inserttopdcl(typesym, ident, stmt);
+			res = inserttopdcl(typesym, ident, stmt, file, pub);
 			break;
 		}
 		case SENUM: {
 			ident = ((SEnum*) stmtptr)->ident;
-			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym, file, pub)) {
 				res = 0;
 				break;
 			}
-			res = inserttopdcl(typesym, ident, stmt);
+			res = inserttopdcl(typesym, ident, stmt, file, pub);
 			break;
 		}
 		case SFUN: //fallthrough
 		case SSIGN: {
 			ident = ((SFun*) stmtptr)->ident;
-			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym, file, pub)) {
 				res = 0;
 				break;
 			}
-			res = inserttopdcl(signatures, ident, stmt);
+			res = inserttopdcl(signatures, ident, stmt, file, pub);
 			break;
 		}
 		case SIMPORT: {
+			((SImport*) stmtptr)->file = file;
 			intptr *array = (intptr*) ftptr(&ftsym, imports->stmts);
 			array[imports->nstmt] = stmt;
 			imports->nstmt += 1;
@@ -2953,11 +2954,11 @@ parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typ
 		// fallthrough
 		case SMODSIGN: {
 			ident = ((SModDef*) stmtptr)->ident;
-			if (top_ident_exists(ident, signatures, identsym, typesym, modsym)) {
+			if (top_ident_exists(ident, signatures, identsym, typesym, modsym, file, pub)) {
 				res = 0;
 				break;
 			}
-			res = inserttopdcl(modsym + add, ident, stmt);
+			res = inserttopdcl(modsym + add, ident, stmt, file, pub);
 			break;
 		}
 		default:

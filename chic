@@ -6,8 +6,9 @@ base=$(dirname "$(realpath "$0")")
 err() { printf '%s: error: %s\n' "$me" "$*" >&2; exit 1; }
 
 usage() {
-	printf 'usage: %s [-b] [-o file.c0] [file.chi]\n' "$me"
+	printf 'usage: %s [-b] [-I dir]... [-o file.c0] [file.chi]\n' "$me"
 	printf '  -b        build the generated C into an executable\n'
+	printf '  -I DIR    add an import search directory\n'
 	printf '  -o FILE   write the generated C to FILE\n'
 	printf '  -h        show this help\n'
 }
@@ -15,6 +16,7 @@ usage() {
 build=0
 in=
 out=
+includes=
 
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -30,6 +32,14 @@ while [ $# -gt 0 ]; do
 		[ $# -gt 0 ] || { usage >&2; exit 1; }
 		out=$1
 		;;
+	-I)
+		shift
+		[ $# -gt 0 ] || { usage >&2; exit 1; }
+		includes="${includes}$1:"
+		;;
+	-I*)
+		includes="${includes}${1#-I}:"
+		;;
 	-*)
 		err "unknown option: $1"
 		;;
@@ -43,7 +53,6 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$in" ]; then
-	in=/dev/stdin
 	[ -n "$out" ] || out=/dev/stdout
 	if [ "$build" -gt 0 ]; then
 		err "cannot build when reading from stdin"
@@ -54,8 +63,16 @@ if [ -z "$out" ]; then
 	out=${in%.chi}.c0
 fi
 
+run_gen() {
+	if [ -z "$in" ]; then
+		CHI_INCLUDES="$includes" "$base"/gen < /dev/stdin
+	else
+		CHI_INCLUDES="$includes" "$base"/gen "$in"
+	fi
+}
+
 if [ "$build" -eq 0 ]; then
-	"$base"/gen < "$in" > "$out" || exit 1
+	run_gen > "$out" || exit 1
 	exit 0
 fi
 
@@ -64,6 +81,6 @@ case $out in
 	*) exe=${out}.bin ;;
 esac
 
-"$base"/gen < "$in" > "$out" || exit 1
+run_gen > "$out" || exit 1
 "${CC:-cc}" -std=gnu11 -Wno-builtin-declaration-mismatch -x c "$out" -o "$exe" || exit 1
 printf '%s: built %s\n' "$me" "$exe"

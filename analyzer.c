@@ -60,6 +60,81 @@ extern SymInfo *syminfo;
 extern int nsym;
 static int g_loopdepth = 0;
 
+#define ANA_MAXFILES 64
+#define ANA_MAXPRIVATE 2048
+
+static int ana_nfiles = 1;
+static uint64_t ana_vis[ANA_MAXFILES] = {1};
+static int ana_curfile = 0;
+static struct {
+	intptr orig;
+	int file;
+} ana_priv[ANA_MAXPRIVATE];
+static int ana_npriv = 0;
+
+void
+analyzer_reset_files(int nfiles, const uint64_t *visible)
+{
+	if (nfiles < 1) nfiles = 1;
+	if (nfiles > ANA_MAXFILES) nfiles = ANA_MAXFILES;
+	ana_nfiles = nfiles;
+	for (int i = 0; i < ANA_MAXFILES; i++) {
+		ana_vis[i] = (i < nfiles && visible != NULL) ? visible[i] : (i == 0 ? 1ULL : 0ULL);
+	}
+	ana_curfile = 0;
+	ana_npriv = 0;
+}
+
+void
+analyzer_setfile(int file)
+{
+	ana_curfile = file;
+}
+
+void
+analyzer_add_private(intptr orig, int file)
+{
+	if (ana_npriv >= ANA_MAXPRIVATE) {
+		return;
+	}
+	ana_priv[ana_npriv].orig = orig;
+	ana_priv[ana_npriv].file = file;
+	ana_npriv++;
+}
+
+static Bool
+ana_file_visible(int from, int to)
+{
+	if (from < 0 || from >= ana_nfiles || to < 0 || to >= ANA_MAXFILES) {
+		return 0;
+	}
+	return ((ana_vis[from] >> to) & 1ULL) != 0;
+}
+
+static Bool
+ana_is_private_name(intptr ident, int *owner)
+{
+	for (int i = 0; i < ana_npriv; i++) {
+		if (ana_priv[i].orig == ident && ana_priv[i].file != ana_curfile) {
+			if (owner != NULL) {
+				*owner = ana_priv[i].file;
+			}
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static Bool
+report_private_if_known(intptr ident)
+{
+	if (ana_is_private_name(ident, NULL)) {
+		ERR("The symbol <%s> is private to its file.", identstr(ident));
+		return 1;
+	}
+	return 0;
+}
+
 
 const char* langtypestrs[NLANGTYPE] = {
 	[BOOL] = "bool",
@@ -333,6 +408,27 @@ searchtopdcl(Symbols *syms, intptr ident)
 	return NULL;
 }
 
+// Visibility-aware top-level lookup: declarations of the current file win,
+// then public declarations from files reachable through imports.
+static Symbol*
+searchtopdcl_vis(Symbols *syms, intptr ident)
+{
+	Symbol *sym = (Symbol*) ftptr(&ftsym, syms->array);
+	Symbol *fallback = NULL;
+	for (int i = 0; i < syms->nsym; i++) {
+		if (sym[i].ident != ident) {
+			continue;
+		}
+		if (sym[i].file == ana_curfile) {
+			return sym + i;
+		}
+		if (sym[i].pub && ana_file_visible(ana_curfile, sym[i].file) && fallback == NULL) {
+			fallback = sym + i;
+		}
+	}
+	return fallback;
+}
+
 static intptr
 searchreal(intptr convtab, int nconv, intptr generic)
 {
@@ -366,18 +462,6 @@ searchsig(intptr stmts, int nstmt, intptr ident)
 }
 
 static Bool
-existstopdcl(Symbols *syms, intptr ident)
-{
-	Symbol *sym = (Symbol*) ftptr(&ftsym, syms->array);
-	for (int i = 0; i < syms->nsym; i++) {
-		if (ident == sym[i].ident) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
-static Bool
 insertsyminfo(int nsym, int block, SDecl *decl)
 {
 	for (int i = nsym - 1; i >= block; i--) {
@@ -392,6 +476,8 @@ insertsyminfo(int nsym, int block, SDecl *decl)
 	syminfo[nsym].ptrlvl = decl->ptrlvl;
 	syminfo[nsym].cst = decl->cst;
 	syminfo[nsym].constinit = 0;
+	syminfo[nsym].file = ana_curfile;
+	syminfo[nsym].pub = 0;
 
 	return 1;
 }
@@ -399,13 +485,19 @@ insertsyminfo(int nsym, int block, SDecl *decl)
 static SymInfo*
 searchsyminfo(int nsym, intptr ident)
 {
+	SymInfo *fallback = NULL;
 	for (int i = nsym - 1; i >= 0; i--) {
 		if (syminfo[i].ident == ident) {
-			return syminfo + i;
+			if (syminfo[i].file == ana_curfile) {
+				return syminfo + i;
+			}
+			if (syminfo[i].pub && ana_file_visible(ana_curfile, syminfo[i].file) && fallback == NULL) {
+				fallback = syminfo + i;
+			}
 		}
 	}
 
-	return NULL;
+	return fallback;
 }
 
 
@@ -550,7 +642,9 @@ checkmutable(UnknownExpr *e, int nsym)
 		Mem *mem = (Mem*) e;
 		SymInfo *sym = searchsyminfo(nsym, mem->addr);
 		if (sym == NULL) {
-			ERR("Use of the identifier <%s> which has never been declared.", identstr(mem->addr));
+			if (!report_private_if_known(mem->addr)) {
+				ERR("Use of the identifier <%s> which has never been declared.", identstr(mem->addr));
+			}
 			return 0;
 		}
 		if (sym->cst) {
@@ -668,7 +762,7 @@ static Bool
 istypedefined(intptr type)
 {
 	return ((typeoffset <= type) && (type <= typeend))
-	       || existstopdcl(&typesym, type);
+	       || searchtopdcl_vis(&typesym, type) != NULL;
 }
 
 static Bool
@@ -727,7 +821,7 @@ searchenumtype(intptr type)
 	if (type == PTRNIL) {
 		return NULL;
 	}
-	Symbol *s = searchtopdcl(&typesym, type);
+	Symbol *s = searchtopdcl_vis(&typesym, type);
 	if (s == NULL) {
 		return NULL;
 	}
@@ -886,7 +980,7 @@ analyzetype(UnknownStmt *stmt)
 }
 
 Bool
-analyzeglobalcst(SDecl *decl, int nelem)
+analyzeglobalcst(SDecl *decl, int nelem, int file, Bool pub)
 {
 	intptr type = PTRNIL;
 	int ptrlvl = 0;
@@ -912,6 +1006,8 @@ analyzeglobalcst(SDecl *decl, int nelem)
 	syminfo[nelem].ident = decl->ident;
 	syminfo[nelem].cst = decl->cst;
 	syminfo[nelem].constinit = ci;
+	syminfo[nelem].file = file;
+	syminfo[nelem].pub = pub;
 
 	return 1;
 }
@@ -1261,8 +1357,11 @@ analyzeunop(AnalyzeCtx *ctx, EUnop *unop, intptr *type, int *ptrlvl, intptr type
 static Symbol*
 searchstruct(AnalyzeCtx *ctx, intptr ident)
 {
-	Symbol *sym = searchtopdcl(&typesym, ident);
+	Symbol *sym = searchtopdcl_vis(&typesym, ident);
 	if (sym == NULL) {
+		if (report_private_if_known(ident)) {
+			return NULL;
+		}
 		sym = searchtopdcl(&genstructsym, ident);
 		if (sym == NULL) {
 			ERR("The struct <%s> is used but never declared.", identstr(ident));
@@ -1279,6 +1378,12 @@ searchstruct(AnalyzeCtx *ctx, intptr ident)
 			ERR("The generic struct <%s> ins't defined in the signature <%s>.", identstr(ident), identstr(ctx->sign->ident));
 			return NULL;
 		}
+	} else {
+		UnknownStmt *u = (UnknownStmt*) ftptr(&ftast, sym->stmt);
+		if (*u != SSTRUCT) {
+			ERR("The type <%s> is not a struct.", identstr(ident));
+			return NULL;
+		}
 	}
 	return sym;
 }
@@ -1287,10 +1392,10 @@ static SModSign*
 searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 {
 	// search among the impls.
-	Symbol *sym = searchtopdcl(modsym + MODIMPL, realmod);
+	Symbol *sym = searchtopdcl_vis(modsym + MODIMPL, realmod);
 	// search among the definitions.
 	if (sym == NULL) {
-		sym = searchtopdcl(modsym + MODDEF, realmod);
+		sym = searchtopdcl_vis(modsym + MODDEF, realmod);
 		if (sym == NULL) {
 			ERR("The signature <%s> is never declared.", identstr(realmod));
 			return 0;
@@ -1298,7 +1403,7 @@ searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 
 		SModDef *def = (SModDef*) ftptr(&ftast, sym->stmt);
 		assert(def->kind == SMODDEF);
-		sym = searchtopdcl(modsym + MODSKEL, def->skeleton);
+		sym = searchtopdcl_vis(modsym + MODSKEL, def->skeleton);
 
 		if (sym == NULL) {
 			ERR("Error in the definition <%s>.", identstr(realmod));
@@ -1307,14 +1412,14 @@ searchmodsign(intptr realmod, intptr *convtab, int *nconv)
 
 		SModSkel *skel = (SModSkel*) ftptr(&ftast, sym->stmt);
 		assert(skel->kind == SMODSKEL || skel->kind == SDECLMODSKEL);
-		sym = searchtopdcl(modsym + MODSIGN, skel->signature);
+		sym = searchtopdcl_vis(modsym + MODSIGN, skel->signature);
 
 		*convtab = def->convtab;
 		*nconv = def->nconv;
 	} else {
 		SModImpl *impl = (SModImpl*) ftptr(&ftast, sym->stmt);
 		assert(impl->kind == SMODIMPL || impl->kind == SDECLMODIMPL);
-		sym = searchtopdcl(modsym + MODSIGN, impl->signature);
+		sym = searchtopdcl_vis(modsym + MODSIGN, impl->signature);
 
 		*convtab = impl->convtab;
 		*nconv = impl->nconv;
@@ -1626,7 +1731,7 @@ searchskelcall(AnalyzeCtx *ctx, intptr identfun, intptr identmod, SGenerics **sk
 
 
 	// search in toplevel signature
-	Symbol *sym = searchtopdcl(modsym + MODSIGN, sign->signature);
+	Symbol *sym = searchtopdcl_vis(modsym + MODSIGN, sign->signature);
 	if (sym == NULL) {
 		ERR("The signature <%s> is never declared.", identstr(sign->signature));
 		return 0;
@@ -1845,8 +1950,11 @@ analyzecall(AnalyzeCtx *ctx, ECall *call, intptr *type, int *ptrlvl, int nsym)
 		}
 	}
 
-	Symbol *sym = searchtopdcl(&signatures, expr->addr);
+	Symbol *sym = searchtopdcl_vis(&signatures, expr->addr);
 	if (sym == NULL) {
+		if (report_private_if_known(expr->addr)) {
+			return 0;
+		}
 		ERR("The function <%s> is called but never declared.", identstr(expr->addr));
 		return 0;
 	}
@@ -2036,7 +2144,9 @@ analyzefunexpr(AnalyzeCtx *ctx, intptr expr, intptr *type, int *ptrlvl, intptr t
 		SymInfo *sym = searchsyminfo(nsym, mem->addr);
 
 		if (sym == NULL) {
-			ERR("Use of the identifier <%s> which has never been declared.", identstr(mem->addr));
+			if (!report_private_if_known(mem->addr)) {
+				ERR("Use of the identifier <%s> which has never been declared.", identstr(mem->addr));
+			}
 			return 0;
 		}
 
@@ -2363,8 +2473,11 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 			}
 		}
 
-		Symbol *sym = searchtopdcl(&signatures, call->ident);
+		Symbol *sym = searchtopdcl_vis(&signatures, call->ident);
 		if (sym == NULL) {
+			if (report_private_if_known(call->ident)) {
+				return 0;
+			}
 			ERR("The function <%s> is called but never declared.", identstr(call->ident));
 			return 0;
 		}
@@ -2404,7 +2517,9 @@ analyzefunstmt(AnalyzeCtx *ctx, const SFun *fun, int *nsym, int block, intptr st
 
 		SymInfo *sym = searchsyminfo(*nsym, a->ident);
 		if (sym == NULL) {
-			ERR("Use of the identifier <%s> which has never been declared.", identstr(a->ident));
+			if (!report_private_if_known(a->ident)) {
+				ERR("Use of the identifier <%s> which has never been declared.", identstr(a->ident));
+			}
 			return 0;
 		}
 
@@ -2515,6 +2630,8 @@ analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym)
 		syminfo[nsym].ident = member->ident;
 		syminfo[nsym].cst = 0;
 		syminfo[nsym].constinit = 0;
+		syminfo[nsym].file = ana_curfile;
+		syminfo[nsym].pub = 0;
 		nsym++;
 		member++;
 	}
@@ -2548,14 +2665,7 @@ analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym)
 Symbol*
 searchmod(intptr ident, EModSym mod)
 {
-	Symbols s = modsym[mod];
-	Symbol *ss = (Symbol*) ftptr(&ftsym, s.array);
-	for (int i = 0; i < s.nsym; i++) {
-		if (ss[i].ident == ident) {
-			return ss + i;
-		}
-	}
-	return NULL;
+	return searchtopdcl_vis(modsym + mod, ident);
 }
 
 static Bool
@@ -2796,7 +2906,7 @@ getmodinfo(intptr module, intptr *generics, intptr *signature)
 {
 	Symbol *s = NULL;
 
-	s = searchtopdcl(modsym + MODIMPL, module);
+	s = searchtopdcl_vis(modsym + MODIMPL, module);
 	if (s != NULL) {
 		SModImpl *i = (SModImpl*) ftptr(&ftast, s->stmt);
 		assert(i->kind == SMODIMPL || i->kind == SDECLMODIMPL);
@@ -2805,12 +2915,12 @@ getmodinfo(intptr module, intptr *generics, intptr *signature)
 		return 1;
 	}
 
-	s = searchtopdcl(modsym + MODDEF, module) ;
+	s = searchtopdcl_vis(modsym + MODDEF, module) ;
 	if (s != NULL) {
 		SModDef *d = (SModDef*) ftptr(&ftast, s->stmt);
 		assert(d->kind == SMODDEF);
 
-		Symbol *skel = searchtopdcl(modsym + MODSKEL, d->skeleton);
+		Symbol *skel = searchtopdcl_vis(modsym + MODSKEL, d->skeleton);
 		if (skel == NULL) {
 			ERR("The module <%s> define an undefined skeleton <%s>.", identstr(d->ident), identstr(d->skeleton));
 			return 0;
@@ -3013,6 +3123,8 @@ impl_verify_funsig(intptr convtab, int nconv, SFun *impl, SSign *sign, int *loca
 		syminfo[*localnsym].ident = m1[i].ident;
 		syminfo[*localnsym].cst = 0;
 		syminfo[*localnsym].constinit = 0;
+		syminfo[*localnsym].file = ana_curfile;
+		syminfo[*localnsym].pub = 0;
 		*localnsym += 1;
 	}
 
@@ -3079,7 +3191,7 @@ Bool
 analyzemodimpl(SModImpl *impl)
 {
 	// Search the module signature.
-	Symbol *s = searchtopdcl(modsym + MODSIGN, impl->signature);
+	Symbol *s = searchtopdcl_vis(modsym + MODSIGN, impl->signature);
 	if (s == NULL) {
 		ERR("Impl of <%s> an undefined signature <%s>", identstr(impl->ident), identstr(impl->signature));
 		return 0;
@@ -3148,6 +3260,8 @@ skel_verify_sign(SFun *f, SSign *s, int *localnsym)
 		syminfo[*localnsym].ident = m1[i].ident;
 		syminfo[*localnsym].cst = 0;
 		syminfo[*localnsym].constinit = 0;
+		syminfo[*localnsym].file = ana_curfile;
+		syminfo[*localnsym].pub = 0;
 		*localnsym += 1;
 	}
 
@@ -3158,7 +3272,7 @@ Bool
 analyzemodskel(SModSkel *skel)
 {
 	// Verify the existance of the signature.
-	Symbol *s = searchtopdcl(modsym + MODSIGN, skel->signature);
+	Symbol *s = searchtopdcl_vis(modsym + MODSIGN, skel->signature);
 	if (s == NULL) {
 		ERR("The skeleton <%s> use an undefined signature <%s>.", identstr(skel->ident), identstr(skel->signature));
 		return 0;
@@ -3229,7 +3343,7 @@ Bool
 analyzemoddef(SModDef *def)
 {
 	// Verify the existance of the skeleton.
-	Symbol *s = searchtopdcl(modsym + MODSKEL, def->skeleton);
+	Symbol *s = searchtopdcl_vis(modsym + MODSKEL, def->skeleton);
 	if (s == NULL) {
 		ERR("The skeleton <%s> use an undefined signature <%s>.", identstr(def->ident), identstr(def->skeleton));
 		return 0;
@@ -3239,7 +3353,7 @@ analyzemoddef(SModDef *def)
 	assert(skel->kind == SMODSKEL || skel->kind == SDECLMODSKEL);
 
 	// Get the skel signature.
-	s = searchtopdcl(modsym + MODSIGN, skel->signature);
+	s = searchtopdcl_vis(modsym + MODSIGN, skel->signature);
 	assert(s != NULL);
 	SModSign *sign = (SModSign*) ftptr(&ftast, s->stmt);
 	assert(sign->kind == SMODSIGN);
@@ -3281,7 +3395,7 @@ ispub(const StmtArray *pubsym, const intptr ident, const EStmt *kind)
 Bool
 analyzepub(StmtArray *pubsym)
 {
-	static const EStmt structkind[] = {SSTRUCT, SNOP};
+	static const EStmt structkind[] = {SSTRUCT, SENUM, SNOP};
 	static const EStmt sigkind[] = {SMODSIGN, SNOP};
 	static const EStmt implkind[] = {SMODIMPL, SDECLMODIMPL, SMODDEF, SNOP};
 	static const EStmt skelkind[] = {SMODSKEL, SDECLMODSKEL, SNOP};
@@ -3326,6 +3440,8 @@ analyzepub(StmtArray *pubsym)
 			}
 			break;
 		}
+		case SENUM:
+			break;
 		case SDECL: {
 			SDecl *decl = (SDecl*) unknown;
 			if (decl->type != PTRNIL && !islangtype(decl->type)) {

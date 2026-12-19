@@ -11,5 +11,6 @@ extern FatArena fttmp;
 Tok	getnext(void);
 void printtok(FILE *o, Tok t);
 int stri_insert(Str key);
+void lex_reset(int newfd);
 
 #endif /* LEX_H */

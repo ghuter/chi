@@ -171,6 +171,7 @@ typedef struct {
 typedef struct {
 	EStmt kind;
 	intptr lit; // ftlit -> char*
+	int file;   // owning source file id
 } SImport;
 
 typedef struct {
@@ -423,6 +424,8 @@ typedef struct {
 typedef struct {
 	intptr ident; // ftident -> char*
 	intptr stmt; // ftast -> UnknownStmt*
+	int file;     // source file id
+	Bool pub;     // exported top-level declaration
 } Symbol;
 
 typedef struct {
@@ -440,7 +443,7 @@ typedef struct {
 int parse_toplevel(const ETok *t, intptr *stmt, int *pub);
 void printexpr(FILE *fd, intptr expr);
 void printstmt(FILE *fd, intptr stmt);
-int parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM], StmtArray *pubsym, StmtArray *imports);
+int parse_tokens(const ETok *t, Symbols *signatures, Symbols *identsym, Symbols *typesym, Symbols modsym[NMODSYM], StmtArray *pubsym, StmtArray *imports, int file);
 
 extern const char *uopstrs[UOP_NUM];
 extern const char *stmtstrs[NSTATEMENT];

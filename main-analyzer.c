@@ -82,21 +82,21 @@ main(int argc, char *argv[])
 
 	int pagesz = getpgsz();
 
-	POK(ftnew(&ftident, 10 * pagesz) != 0, "fail to create a FatArena");
+	POK(ftnew(&ftident, 20 * pagesz) != 0, "fail to create a FatArena");
 	ftalloc(&ftident, NKEYWORDS + 1);// burn significant int
 
-	POK(ftnew(&ftimmed, 10 * pagesz) != 0, "fail to create a FatArena");
+	POK(ftnew(&ftimmed, 20 * pagesz) != 0, "fail to create a FatArena");
 	ftalloc(&ftimmed, NKEYWORDS + 1);// burn significant int
 
-	POK(ftnew(&ftlit, 10 * pagesz) != 0, "fail to create a FatArena");
+	POK(ftnew(&ftlit, 20 * pagesz) != 0, "fail to create a FatArena");
 	ftalloc(&ftlit, NKEYWORDS + 1);// burn significant int
 
 	POK(ftnew(&fttok, 10 * pagesz) != 0, "fail to create a FatArena");
 	int ntok = 0;
 
-	POK(ftnew(&fttmp, 10 * pagesz) != 0, "fail to create a FatArena");
-	POK(ftnew(&ftast, 10 * pagesz) != 0, "fail to create a FatArena");
-	POK(ftnew(&ftsym, 100 * pagesz) != 0, "fail to create a FatArena");
+	POK(ftnew(&fttmp, 20 * pagesz) != 0, "fail to create a FatArena");
+	POK(ftnew(&ftast, 100 * pagesz) != 0, "fail to create a FatArena");
+	POK(ftnew(&ftsym, 512 * pagesz) != 0, "fail to create a FatArena");
 
 	identsym.array     = ftalloc(&ftsym, sizeof(Symbol) * pagesz);
 	funsym.array       = ftalloc(&ftsym, sizeof(Symbol) * pagesz);
@@ -144,7 +144,7 @@ main(int argc, char *argv[])
 	// -------------------- Parsing
 	int res = -1;
 
-	res = parse_tokens(tlst, &signatures, &identsym, &typesym, modsym, &pubsym, &imports);
+	res = parse_tokens(tlst, &signatures, &identsym, &typesym, modsym, &pubsym, &imports, 0);
 	if (res < 0) {
 		ERR("Error when parsing tokens.");
 		return 1;
@@ -167,7 +167,7 @@ main(int argc, char *argv[])
 	Symbol *symd = (Symbol*) ftptr(&ftsym, identsym.array);
 	for (int i = 0; i < identsym.nsym; i++) {
 		SDecl *decl = (SDecl*) ftptr(&ftast, symd[i].stmt);
-		assert(analyzeglobalcst(decl, nsym));
+		assert(analyzeglobalcst(decl, nsym, symd[i].file, symd[i].pub));
 		nsym++;
 	}
 	printsymbolsinfo(stdout, nsym);
@@ -214,4 +214,3 @@ main(int argc, char *argv[])
 	}
 
 }
-

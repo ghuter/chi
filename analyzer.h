@@ -1,6 +1,8 @@
 #ifndef ANALYSE_H
 #define ANALYSE_H
 
+#include <stdint.h>
+
 // -------------------- SymInfo
 
 typedef struct {
@@ -9,6 +11,8 @@ typedef struct {
 	int    ptrlvl;
 	Bool cst;
 	Bool constinit;
+	int  file;
+	Bool pub;
 } SymInfo;
 
 // -------------------- Analyze context
@@ -56,7 +60,10 @@ void printstmtarray(FILE *fd, StmtArray *array);
 Bool ispub(const StmtArray *pubsym, const intptr ident, const EStmt *kind);
 Bool analyseimport(StmtArray *imports);
 Bool analyzetype(UnknownStmt *stmt);
-Bool analyzeglobalcst(SDecl *decl, int nelem);
+void analyzer_reset_files(int nfiles, const uint64_t *visible);
+void analyzer_setfile(int file);
+void analyzer_add_private(intptr orig, int file);
+Bool analyzeglobalcst(SDecl *decl, int nelem, int file, Bool pub);
 Bool analyzefun(AnalyzeCtx *ctx, SFun *fun, intptr stmt, int nsym);
 Bool analyzemodsign(SModSign *sign);
 Bool analyzemodimpl(SModImpl *impl);
