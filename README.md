@@ -163,7 +163,8 @@ R :: make();           // assigned by generated chi_init() before main
 
 - `import` uses a flat public namespace: `pub` top-level declarations are
   exported to importers (transitively through imports); other declarations
-  are private to their file and are emitted with file-mangled C names.
+  are private to their file: top-level functions and global variables get
+  static linkage, and private imported names are file-mangled in C.
 - An enum is a distinct, i32-based type. Members use `Enum.Member`, support
   optional constant integer values, compare with values of the same enum and
   convert with explicit `as` casts.

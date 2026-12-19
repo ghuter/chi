@@ -2215,9 +2215,12 @@ genmod(StmtArray *pubsym)
 }
 
 static void
-genGlobalDecl(SDecl *decl)
+genGlobalDecl(SDecl *decl, Bool pub)
 {
 	if (decl->constinit) {
+		if (!pub) {
+			CODEADD("static ");
+		}
 		gentype(decl->type, decl->ptrlvl, NULL);
 		CODEADD(" %s = ", identstr(decl->ident));
 		char *start = hd;
@@ -2247,6 +2250,9 @@ genGlobalDecl(SDecl *decl)
 	// Non-constant globals are zero-initialized statically and assigned in
 	// declaration order by the generated chi_init() before main.
 	g_has_dynamic_globals = 1;
+	if (!pub) {
+		CODEADD("static ");
+	}
 	gentype(decl->type, decl->ptrlvl, NULL);
 	CODEADD(" %s;\n", identstr(decl->ident));
 }
@@ -2382,6 +2388,9 @@ genDeferredGlobals(Symbols identsym)
 		if (!is_deferred_global(decl->ident)) {
 			continue;
 		}
+		if (!symd[i].pub) {
+			CODEADD("static ");
+		}
 		gentype(decl->type, decl->ptrlvl, NULL);
 		CODEADD(" %s;\n", identstr(decl->ident));
 	}
@@ -2455,7 +2464,7 @@ gen(char *code, Symbols typesym, Symbols identsym, Symbols signatures, Symbols f
 		if (is_deferred_global(decl->ident)) {
 			continue;
 		}
-		genGlobalDecl(decl);
+		genGlobalDecl(decl, symd[i].pub);
 	}
 	CODEADD("\n");
 
