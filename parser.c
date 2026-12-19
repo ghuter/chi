@@ -1643,6 +1643,10 @@ parse_toplevel_struct(const ETok *t, intptr ident, intptr *stmt)
 	}
 	i++;
 
+	if (t[i] == RBRACES) {
+		return i + 1;
+	}
+
 	while (1) {
 		int ident = -1;
 		int type = -1;

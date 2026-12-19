@@ -268,6 +268,10 @@ peek_literal(int *d)
 	char c = peekc();
 	forward();
 	while (c != '"') {
+		if (c == EOF) {
+			fprintf(stderr, "lexer: unterminated string literal\n");
+			exit(1);
+		}
 		OK(ftalloc(&ftlit, sizeof(char)) > 0);
 		*addr = c;
 		addr++;
