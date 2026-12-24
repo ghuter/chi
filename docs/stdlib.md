@@ -20,7 +20,8 @@ import "std/fmt.chi";
 import "std/vec.chi";
 ```
 
-`std/prelude.chi` imports `core`, `mem`, `str`, `io`, `fmt`, `math` and `vec`;
+`std/prelude.chi` imports `core`, `mem`, `arena`, `str`, `io`, `fmt`, `math`
+and `vec`;
 all public symbols of those modules become visible to the importer.
 
 Public names are flat across the import closure. Standard modules use
@@ -45,6 +46,55 @@ Addresses are byte pointers (`^u8`); cast to a typed pointer with `as`.
 | `mem_set(dst: ^u8, value: u8, count: u64)` | Fill bytes |
 | `mem_zero(dst: ^u8, count: u64)` | Zero bytes |
 | `mem_cmp(a: ^u8, b: ^u8, count: u64) i32` | Byte comparison |
+
+### `std/arena.chi` — fixed-capacity bump allocator
+
+`Arena` is a Chi bump allocator modelled on the compiler's
+`src/lib/fatarena.c`: one backing block, bump allocation by byte offset and
+random access by offset. It is deliberately simple and fixed-size (allocations
+are never reused or freed individually).
+
+```chi
+pub Arena :: struct {
+	addr: ^u8;
+	remain: u64;
+	size: u64;
+}
+```
+
+| Function | Behaviour |
+| --- | --- |
+| `arena_new(a: ^Arena, capacity: u64) bool` | Allocate a zero-filled block of exactly `capacity` bytes; false on allocation failure |
+| `arena_free(a: ^Arena)` | Release the block and reset the arena |
+| `arena_reset(a: ^Arena)` | Rewind the bump pointer; existing bytes are not cleared |
+| `arena_alloc(a: ^Arena, span: u64) i64` | Reserve `span` bytes and return the starting offset, or -1 when full |
+| `arena_ptr(a: ^Arena, offset: i64) ^u8` | Pointer to an offset (0 through `size`); null if out of range |
+| `arena_write(a: ^Arena, offset: i64, src: ^u8, span: u64) bool` | Bounds-checked copy into the arena |
+| `arena_read(a: ^Arena, offset: i64, dst: ^u8, span: u64) bool` | Bounds-checked copy out of the arena |
+| `arena_idx(a: ^Arena, ptr: ^u8) i64` | Offset of an arena pointer, or -1 when outside |
+| `arena_used(a: ^Arena) u64` | Bytes consumed |
+| `arena_remaining(a: ^Arena) u64` | Bytes still available |
+
+Usage:
+
+```chi
+a := Arena { addr: 0 as ^u8, remain: 0 as u64, size: 0 as u64 };
+arena_new(@a, 4096 as u64);
+
+offset := arena_alloc(@a, sizeof(Point));
+p := (arena_ptr(@a, offset)) as ^Point;
+(^p).x = 10;
+(^p).y = 20;
+
+arena_free(@a);
+```
+
+Differences from the compiler's `FatArena`: the backing block comes from
+`std.mem` (`malloc`/`free`) instead of `mmap`, so its size is rounded to exact
+bytes rather than OS pages; `arena_new` zero-fills the block; and this version
+adds `arena_free`, `arena_reset` and used/remaining queries. As in `FatArena`,
+allocation is byte-granular (no automatic alignment) and offsets returned by
+`arena_alloc` are stable for the lifetime of the arena.
 
 ### `std/str.chi` — NUL-terminated strings (`^u8`)
 
@@ -230,7 +280,7 @@ Both the value type and the vector are monomorphized: `PointVec` has its own
 
 ### `std/prelude.chi` — umbrella import
 
-Imports `core`, `mem`, `str`, `io`, `fmt`, `math` and `vec`. Use
+Imports `core`, `mem`, `arena`, `str`, `io`, `fmt`, `math` and `vec`. Use
 `import "std/prelude.chi";` to get the whole basic library in one line.
 
 ## How it uses generics

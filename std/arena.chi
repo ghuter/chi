@@ -1,0 +1,128 @@
+// std.arena: a fixed-capacity bump allocator in the spirit of the compiler's
+// FatArena.
+//
+// The arena owns one backing block allocated with `mem_alloc`. Allocation
+// returns a byte offset into that block (or -1 when the arena is full) and
+// never reuses or frees individual allocations. Offsets passed to read/write
+// are bounds-checked; the whole block is released by `arena_free`.
+
+import "mem.chi";
+
+pub Arena :: struct {
+	addr: ^u8;
+	remain: u64;
+	size: u64;
+}
+
+// Initialize an arena with `capacity` bytes of storage. The storage is
+// zero-filled, matching the zero pages of an mmap-backed arena. Returns
+// false when allocation fails.
+pub arena_new :: fun (a: ^Arena, capacity: u64) bool {
+	(^a).addr = 0 as ^u8;
+	(^a).remain = 0 as u64;
+	(^a).size = 0 as u64;
+	if capacity == (0 as u64) {
+		return true;
+	}
+	data := mem_alloc(capacity);
+	if data == (0 as ^u8) {
+		return false;
+	}
+	mem_zero(data, capacity);
+	(^a).addr = data;
+	(^a).remain = capacity;
+	(^a).size = capacity;
+	return true;
+}
+
+// Release the backing block and reset the arena.
+pub arena_free :: fun (a: ^Arena) {
+	if (^a).addr != (0 as ^u8) {
+		mem_free((^a).addr);
+	}
+	(^a).addr = 0 as ^u8;
+	(^a).remain = 0 as u64;
+	(^a).size = 0 as u64;
+}
+
+// Rewind the bump pointer. Existing bytes are not cleared.
+pub arena_reset :: fun (a: ^Arena) {
+	(^a).remain = (^a).size;
+}
+
+// Reserve `span` bytes and return the starting offset, or -1 when the
+// remaining capacity is insufficient. The returned memory is uninitialized.
+pub arena_alloc :: fun (a: ^Arena, span: u64) i64 {
+	if span > (^a).remain {
+		return -1 as i64;
+	}
+	offset := (^a).size - (^a).remain;
+	(^a).remain -= span;
+	return offset as i64;
+}
+
+// Pointer to byte `offset` in the arena. Offsets through `size` are valid
+// (one past the last byte is allowed); negative or out-of-range offsets
+// return null.
+pub arena_ptr :: fun (a: ^Arena, offset: i64) ^u8 {
+	if offset < (0 as i64) {
+		return 0 as ^u8;
+	}
+	uoff := offset as u64;
+	if uoff > (^a).size {
+		return 0 as ^u8;
+	}
+	return (^a).addr + uoff;
+}
+
+// Copy `span` bytes into the arena at `offset`. Returns false for an invalid
+// range or null source.
+pub arena_write :: fun (a: ^Arena, offset: i64, src: ^u8, span: u64) bool {
+	if offset < (0 as i64) || src == (0 as ^u8) {
+		return false;
+	}
+	uoff := offset as u64;
+	if uoff > (^a).size || span > (^a).size - uoff {
+		return false;
+	}
+	mem_copy((^a).addr + uoff, src, span);
+	return true;
+}
+
+// Copy `span` bytes out of the arena at `offset`. Returns false for an
+// invalid range or null destination.
+pub arena_read :: fun (a: ^Arena, offset: i64, dst: ^u8, span: u64) bool {
+	if offset < (0 as i64) || dst == (0 as ^u8) {
+		return false;
+	}
+	uoff := offset as u64;
+	if uoff > (^a).size || span > (^a).size - uoff {
+		return false;
+	}
+	mem_copy(dst, (^a).addr + uoff, span);
+	return true;
+}
+
+// Offset of `ptr` inside the arena, or -1 when the pointer is null or
+// outside the block.
+pub arena_idx :: fun (a: ^Arena, ptr: ^u8) i64 {
+	if ptr == (0 as ^u8) || (^a).addr == (0 as ^u8) {
+		return -1 as i64;
+	}
+	base := (^a).addr as u64;
+	addr := ptr as u64;
+	if addr < base || addr > base + (^a).size {
+		return -1 as i64;
+	}
+	return (addr - base) as i64;
+}
+
+// Bytes consumed by bump allocation.
+pub arena_used :: fun (a: ^Arena) u64 {
+	return (^a).size - (^a).remain;
+}
+
+// Bytes still available for bump allocation.
+pub arena_remaining :: fun (a: ^Arena) u64 {
+	return (^a).remain;
+}

@@ -4,4 +4,5 @@ sum: 15
 point: (3, 4)
 join: Chi std
 buf: n=-7
+arena: (10, 20)
 stdlib ok

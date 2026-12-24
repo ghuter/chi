@@ -5,6 +5,7 @@
 
 import "core.chi";
 import "mem.chi";
+import "arena.chi";
 import "str.chi";
 import "io.chi";
 import "fmt.chi";

@@ -217,6 +217,7 @@ The basic library (`std/`) currently contains:
 | Module | Contents |
 | --- | --- |
 | `std/mem.chi` | `mem_alloc`, `mem_realloc`, `mem_free`, raw copy/move/fill/compare |
+| `std/arena.chi` | Fixed-capacity bump `Arena` with offset allocation, checked read/write and pointer lookup |
 | `std/str.chi` | NUL-terminated `^u8` strings: length, compare, copy, duplicate, concat, find, prefix/suffix |
 | `std/io.chi` | stdout/stderr write helpers and the `Writer` signature with `StdoutWriter`/`StderrWriter` |
 | `std/fmt.chi` | `StrBuf` builder, `Display[T]`, generic `Show[T]` skeleton, scalar print helpers |

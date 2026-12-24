@@ -1,0 +1,113 @@
+// std.arena: fixed-capacity bump allocator with offset-based access.
+import "std/prelude.chi";
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+main :: fun () i32 {
+	a := Arena { addr: 0 as ^u8, remain: 0 as u64, size: 0 as u64 };
+	if !arena_new(@a, 64 as u64) {
+		io_println("arena_new failed");
+		return 1;
+	}
+	if a.size != (64 as u64) || arena_used(@a) != (0 as u64)
+		|| arena_remaining(@a) != (64 as u64) {
+		io_println("arena initial state failed");
+		return 1;
+	}
+	first := arena_ptr(@a, 0 as i64);
+	if first == (0 as ^u8) || first[0] != (0 as u8) || first[63] != (0 as u8) {
+		io_println("arena zero-fill failed");
+		return 1;
+	}
+
+	off1 := arena_alloc(@a, 4 as u64);
+	if off1 != (0 as i64) {
+		io_println("first alloc failed");
+		return 1;
+	}
+	off2 := arena_alloc(@a, 8 as u64);
+	if off2 != (4 as i64) {
+		io_println("second alloc failed");
+		return 1;
+	}
+	if arena_used(@a) != (12 as u64) || arena_remaining(@a) != (52 as u64) {
+		io_println("arena accounting failed");
+		return 1;
+	}
+
+	src := mem_alloc(4 as u64);
+	out := mem_alloc(4 as u64);
+	mem_set(src, 42 as u8, 4 as u64);
+	if !arena_write(@a, off1, src, 4 as u64) {
+		io_println("arena_write failed");
+		return 1;
+	}
+	if !arena_read(@a, off1, out, 4 as u64) || mem_cmp(src, out, 4 as u64) != 0 {
+		io_println("arena_read failed");
+		return 1;
+	}
+	if arena_write(@a, 62 as i64, src, 4 as u64) {
+		io_println("arena_write bounds failed");
+		return 1;
+	}
+	if arena_write(@a, -1 as i64, src, 4 as u64) || arena_read(@a, 63 as i64, out, 2 as u64) {
+		io_println("arena negative bounds failed");
+		return 1;
+	}
+
+	poff := arena_alloc(@a, sizeof(Point));
+	if poff != (12 as i64) {
+		io_println("point alloc failed");
+		return 1;
+	}
+	point := (arena_ptr(@a, poff)) as ^Point;
+	(^point).x = 7;
+	(^point).y = 8;
+	if arena_idx(@a, point as ^u8) != poff {
+		io_println("arena_idx failed");
+		return 1;
+	}
+	other := mem_alloc(4 as u64);
+	if arena_idx(@a, other) != (-1 as i64) {
+		io_println("arena_idx outside failed");
+		return 1;
+	}
+	if arena_ptr(@a, 65 as i64) != (0 as ^u8)
+		|| arena_ptr(@a, -1 as i64) != (0 as ^u8)
+		|| arena_ptr(@a, 64 as i64) == (0 as ^u8) {
+		io_println("arena_ptr bounds failed");
+		return 1;
+	}
+	if arena_alloc(@a, 100 as u64) != (-1 as i64) {
+		io_println("arena full failed");
+		return 1;
+	}
+	if arena_used(@a) != (20 as u64) {
+		io_println("failed alloc changed accounting");
+		return 1;
+	}
+	mem_free(src);
+	mem_free(other);
+	mem_free(out);
+
+	arena_reset(@a);
+	if arena_used(@a) != (0 as u64) || arena_remaining(@a) != (64 as u64) {
+		io_println("arena_reset failed");
+		return 1;
+	}
+	arena_free(@a);
+	if a.addr != (0 as ^u8) || a.size != (0 as u64) || a.remain != (0 as u64) {
+		io_println("arena_free failed");
+		return 1;
+	}
+	if !arena_new(@a, 0 as u64) || arena_alloc(@a, 1 as u64) != (-1 as i64) {
+		io_println("arena empty failed");
+		return 1;
+	}
+	arena_free(@a);
+	io_println("arena ok");
+	return 0;
+}

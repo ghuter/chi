@@ -63,6 +63,16 @@ main :: fun () i32 {
 	io_println(sb_str(@buf));
 	sb_free(@buf);
 
+	arena := Arena { addr: 0 as ^u8, remain: 0 as u64, size: 0 as u64 };
+	arena_new(@arena, 64 as u64);
+	poff := arena_alloc(@arena, sizeof(Point));
+	apoint := (arena_ptr(@arena, poff)) as ^Point;
+	(^apoint).x = 10;
+	(^apoint).y = 20;
+	io_print("arena: ");
+	PointShow.println(^apoint);
+	arena_free(@arena);
+
 	io_println("stdlib ok");
 	return 0;
 }
