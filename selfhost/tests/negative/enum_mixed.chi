@@ -1,0 +1,8 @@
+First :: enum { A; }
+Second :: enum { B; }
+main :: fun () i32 {
+	if First.A == Second.B {
+		return 1;
+	}
+	return 0;
+}

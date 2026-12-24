@@ -1,0 +1,77 @@
+// Non-generic modules: signature, impl, skeleton, define and self-calls.
+puts :: fun (text: ^u8) i32;
+
+Stringer :: signature {
+	string :: fun () ^u8;
+}
+
+Hello :: impl Stringer {
+	string :: fun () ^u8 {
+		return "hello-impl";
+	}
+}
+
+SHello :: skeleton Stringer {
+	string :: fun () ^u8 {
+		return "hello-skeleton";
+	}
+}
+
+DHello :: define SHello;
+
+Counter :: signature {
+	next :: fun () i32;
+}
+
+ImplCounter :: impl Counter {
+	next :: fun () i32 {
+		count += 1;
+		return count;
+	}
+}
+
+count := 0;
+
+Fact :: signature {
+	fact :: fun (n: i32) i32;
+}
+
+ImplFact :: impl Fact {
+	fact :: fun (n: i32) i32 {
+		if n <= 1 {
+			return 1;
+		}
+		return n * fact(n - 1);
+	}
+}
+
+Box :: signature {
+	value :: fun () i32;
+}
+
+SBox :: skeleton Box {
+	value :: fun () i32 {
+		return 42;
+	}
+}
+
+DBox :: define SBox;
+
+main :: fun () i32 {
+	puts(Hello.string());
+	puts(DHello.string());
+	if ImplCounter.next() != 1 || ImplCounter.next() != 2 {
+		puts("modules: fail counter");
+		return 1;
+	}
+	if ImplFact.fact(5) != 120 {
+		puts("modules: fail self-call");
+		return 1;
+	}
+	if DBox.value() != 42 {
+		puts("modules: fail define");
+		return 1;
+	}
+	puts("modules: ok");
+	return 0;
+}

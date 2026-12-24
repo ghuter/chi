@@ -1,0 +1,5 @@
+Color :: enum { Red; Green; }
+main :: fun () i32 {
+	c := Color.Violet;
+	return c as i32;
+}

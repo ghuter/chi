@@ -1,0 +1,125 @@
+// std.rawvec: non-generic PtrVec and U64Vec.
+import "std/prelude.chi";
+import "std/rawvec.chi";
+
+main :: fun () i32 {
+	v := ptrvec_new();
+	if v.data != (0 as ^^u8) || v.len != (0 as u64) || v.cap != (0 as u64)
+		|| ptrvec_len(@v) != (0 as u64) || ptrvec_get(@v, 0 as u64) != (0 as ^u8) {
+		io_println("ptrvec_new failed");
+		return 1;
+	}
+
+	base := mem_alloc(64 as u64);
+	if base == (0 as ^u8) {
+		io_println("ptrvec base alloc failed");
+		return 1;
+	}
+	i : u64 = 0;
+	while i < (64 as u64) {
+		base[i] = i as u8;
+		i += (1 as u64);
+	}
+	i = 0;
+	while i < (32 as u64) {
+		if !ptrvec_push(@v, base + i) {
+			io_println("ptrvec_push failed");
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	if ptrvec_len(@v) != (32 as u64) || v.cap < (32 as u64) {
+		io_println("ptrvec growth failed");
+		return 1;
+	}
+	i = 0;
+	while i < (32 as u64) {
+		p := ptrvec_get(@v, i);
+		if p != base + i || p[0] != (i as u8) {
+			io_println("ptrvec_get failed");
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	if ptrvec_get(@v, 32 as u64) != (0 as ^u8)
+		|| ptrvec_get(@v, 1000 as u64) != (0 as ^u8) {
+		io_println("ptrvec bounds failed");
+		return 1;
+	}
+	if !ptrvec_push(@v, 0 as ^u8) || ptrvec_len(@v) != (33 as u64)
+		|| ptrvec_get(@v, 32 as u64) != (0 as ^u8) {
+		io_println("ptrvec null item failed");
+		return 1;
+	}
+	ptrvec_free(@v);
+	if v.data != (0 as ^^u8) || v.len != (0 as u64) || v.cap != (0 as u64)
+		|| ptrvec_get(@v, 0 as u64) != (0 as ^u8) {
+		io_println("ptrvec_free failed");
+		return 1;
+	}
+	ptrvec_free(@v);
+	mem_free(base);
+
+	w := u64vec_new();
+	if w.data != (0 as ^u64) || w.len != (0 as u64) || w.cap != (0 as u64)
+		|| u64vec_len(@w) != (0 as u64) || u64vec_get(@w, 0 as u64) != (0 as u64) {
+		io_println("u64vec_new failed");
+		return 1;
+	}
+	if !u64vec_push(@w, 0 as u64) || u64vec_get(@w, 0 as u64) != (0 as u64) {
+		io_println("u64vec zero failed");
+		return 1;
+	}
+	i = 1;
+	while i < (40 as u64) {
+		value := (i * (1000000007 as u64)) + i;
+		if !u64vec_push(@w, value) {
+			io_println("u64vec_push failed");
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	umax : u64 = 18446744073709551615 as u64;
+	if !u64vec_push(@w, umax) {
+		io_println("u64vec_push max failed");
+		return 1;
+	}
+	if u64vec_len(@w) != (41 as u64) || w.cap < (41 as u64) {
+		io_println("u64vec growth failed");
+		return 1;
+	}
+	if u64vec_get(@w, 0 as u64) != (0 as u64) {
+		io_println("u64vec zero content failed");
+		return 1;
+	}
+	i = 1;
+	while i < (40 as u64) {
+		value := (i * (1000000007 as u64)) + i;
+		if u64vec_get(@w, i) != value {
+			io_println("u64vec_get failed");
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	if u64vec_get(@w, 40 as u64) != umax
+		|| u64vec_get(@w, 41 as u64) != (0 as u64)
+		|| u64vec_get(@w, 1000 as u64) != (0 as u64) {
+		io_println("u64vec bounds/max failed");
+		return 1;
+	}
+	u64vec_free(@w);
+	if w.data != (0 as ^u64) || w.len != (0 as u64) || w.cap != (0 as u64)
+		|| u64vec_get(@w, 0 as u64) != (0 as u64) {
+		io_println("u64vec_free failed");
+		return 1;
+	}
+	u64vec_free(@w);
+	if !u64vec_push(@w, 55 as u64) || u64vec_len(@w) != (1 as u64)
+		|| u64vec_get(@w, 0 as u64) != (55 as u64) {
+		io_println("u64vec reuse failed");
+		return 1;
+	}
+	u64vec_free(@w);
+	io_println("rawvec ok");
+	return 0;
+}

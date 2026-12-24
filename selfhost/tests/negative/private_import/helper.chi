@@ -1,0 +1,2 @@
+secret :: fun () i32 { return 7; }
+pub ok :: fun () i32 { return secret(); }

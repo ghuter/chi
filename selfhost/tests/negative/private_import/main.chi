@@ -1,0 +1,2 @@
+import "helper.chi";
+main :: fun () i32 { return secret(); }

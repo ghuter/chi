@@ -1,0 +1,490 @@
+// util.chi: small shared helpers for the self-hosted Chi compiler.
+//
+// This module only depends on the non-generic standard library modules so it
+// can be compiled by the bootstrap compiler and by the self-hosted compiler
+// itself.
+
+import "std/mem.chi";
+import "std/str.chi";
+import "std/buf.chi";
+import "std/fs.chi";
+import "std/rawvec.chi";
+import "std/map.chi";
+
+// libc entry points used for diagnostics and errors.
+exit :: fun (code: i32);
+write :: fun (fd: i32, data: ^u8, count: u64) i64;
+
+// ---------------------------------------------------------------------------
+// Primitive type ids.  A resolved type is packed as base * 256 + pointer
+// depth, where base is one of the constants below or a user type id starting
+// at BT_USER.
+// ---------------------------------------------------------------------------
+
+pub BT_NONE :: 0;
+pub BT_VOID :: 1;
+pub BT_BOOL :: 2;
+pub BT_U8 :: 3;
+pub BT_U16 :: 4;
+pub BT_U32 :: 5;
+pub BT_U64 :: 6;
+pub BT_U128 :: 7;
+pub BT_I8 :: 8;
+pub BT_I16 :: 9;
+pub BT_I32 :: 10;
+pub BT_I64 :: 11;
+pub BT_I128 :: 12;
+pub BT_F32 :: 13;
+pub BT_F64 :: 14;
+pub BT_USER :: 15;
+
+// TypeInfo kinds.
+pub TK_STRUCT :: 1;
+pub TK_ENUM :: 2;
+
+pub ty_make :: fun (base: i32, ptr: i32) i64 {
+	return (base as i64) * (256 as i64) + (ptr as i64);
+}
+
+pub ty_base :: fun (ty: i64) i32 {
+	return (ty / (256 as i64)) as i32;
+}
+
+pub ty_ptr :: fun (ty: i64) i32 {
+	return (ty % (256 as i64)) as i32;
+}
+
+pub ty_with_ptr :: fun (ty: i64, ptr: i32) i64 {
+	return ty_make(ty_base(ty), ptr);
+}
+
+pub is_int_base :: fun (base: i32) bool {
+	return base >= BT_U8 && base <= BT_I128;
+}
+
+pub is_signed_base :: fun (base: i32) bool {
+	return base >= BT_I8 && base <= BT_I128;
+}
+
+pub is_float_base :: fun (base: i32) bool {
+	return base == BT_F32 || base == BT_F64;
+}
+
+pub is_numeric_base :: fun (base: i32) bool {
+	return is_int_base(base) || is_float_base(base);
+}
+
+// Primitive type spellings in base-id order (BT_VOID .. BT_F64).
+pub PRIM_TABLE :: "void bool u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64";
+
+// Copy of the idx-th space-separated word in `table`, or "?" when out of
+// range.
+pub word_at :: fun (table: ^u8, idx: i32) ^u8 {
+	if idx < 0 {
+		return dup_str("?");
+	}
+	pos : u64 = 0;
+	i : i32 = 0;
+	while i < idx {
+		while table[pos] != (0 as u8) && table[pos] != (32 as u8) {
+			pos += (1 as u64);
+		}
+		if table[pos] == (0 as u8) {
+			return dup_str("?");
+		}
+		pos += (1 as u64);
+		i += 1;
+	}
+	start := pos;
+	while table[pos] != (0 as u8) && table[pos] != (32 as u8) {
+		pos += (1 as u64);
+	}
+	return dup_bytes(table + start, pos - start);
+}
+
+// Map a primitive type name to its base id, or BT_NONE when it is not a
+// primitive.  User-defined types are resolved through the symbol table.
+pub prim_base :: fun (name: ^u8) i32 {
+	table := PRIM_TABLE;
+	pos : u64 = 0;
+	idx : i32 = 0;
+	while table[pos] != (0 as u8) {
+		wstart := pos;
+		while table[pos] != (0 as u8) && table[pos] != (32 as u8) {
+			pos += (1 as u64);
+		}
+		if pos - wstart == str_len(name) {
+			ok := true;
+			j : u64 = 0;
+			while j < pos - wstart {
+				if table[wstart + j] != name[j] {
+					ok = false;
+					break;
+				}
+				j += (1 as u64);
+			}
+			if ok {
+				return BT_VOID + idx;
+			}
+		}
+		if table[pos] == (32 as u8) {
+			pos += (1 as u64);
+		}
+		idx += 1;
+	}
+	return BT_NONE;
+}
+
+// C spelling of a primitive base type.
+pub prim_cname :: fun (base: i32) ^u8 {
+	if base >= BT_VOID && base <= BT_F64 {
+		return word_at(PRIM_TABLE, base - BT_VOID);
+	}
+	return dup_str("?");
+}
+
+// ---------------------------------------------------------------------------
+// Allocation and string helpers.
+// ---------------------------------------------------------------------------
+
+pub print :: fun (s: ^u8) {
+	if s != 0 as ^u8 && s[0] != (0 as u8) {
+		write(1, s, str_len(s));
+	}
+}
+
+pub println :: fun (s: ^u8) {
+	print(s);
+	write(1, "\n", 1 as u64);
+}
+
+pub eprint :: fun (s: ^u8) {
+	if s != 0 as ^u8 && s[0] != (0 as u8) {
+		write(2, s, str_len(s));
+	}
+}
+
+pub eprintln :: fun (s: ^u8) {
+	eprint(s);
+	write(2, "\n", 1 as u64);
+}
+
+pub die :: fun (msg: ^u8) {
+	eprint("chic-self: error: ");
+	eprintln(msg);
+	exit(1);
+}
+
+pub die2 :: fun (s1: ^u8, s2: ^u8) {
+	die3(s1, s2, "");
+}
+
+pub die3 :: fun (s1: ^u8, s2: ^u8, s3: ^u8) {
+	b := buf_new(160);
+	buf_append(@b, s1);
+	buf_append(@b, s2);
+	buf_append(@b, s3);
+	eprint("chic-self: error: ");
+	eprintln(buf_str(@b));
+	exit(1);
+}
+
+pub xmalloc :: fun (size: u64) ^u8 {
+	p := mem_alloc(size);
+	if p == (0 as ^u8) {
+		die("out of memory");
+	}
+	return p;
+}
+
+pub xcalloc :: fun (size: u64) ^u8 {
+	p := xmalloc(size);
+	mem_zero(p, size);
+	return p;
+}
+
+// Allocate a NUL-terminated copy of `len` bytes from `data`.
+pub dup_bytes :: fun (data: ^u8, len: u64) ^u8 {
+	out := xmalloc(len + (1 as u64));
+	i : u64 = 0;
+	while i < len {
+		out[i] = data[i];
+		i += (1 as u64);
+	}
+	out[len] = 0 as u8;
+	return out;
+}
+
+pub dup_str :: fun (s: ^u8) ^u8 {
+	if s == (0 as ^u8) {
+		return dup_bytes("", 0 as u64);
+	}
+	return dup_bytes(s, str_len(s));
+}
+
+// Report a located compile error as `path:line:col: error: message` and exit.
+pub err_at :: fun (path: ^u8, line: i32, col: i32, msg: ^u8) {
+	b := buf_new(256);
+	buf_append(@b, path);
+	buf_push(@b, 58 as u8);
+	buf_append_i64(@b, line as i64);
+	buf_push(@b, 58 as u8);
+	buf_append_i64(@b, col as i64);
+	buf_append(@b, ": error: ");
+	buf_append(@b, msg);
+	eprintln(buf_str(@b));
+	buf_free(@b);
+	exit(1);
+}
+
+// ---------------------------------------------------------------------------
+// ByteBuf convenience wrappers.
+// ---------------------------------------------------------------------------
+
+pub bstr :: fun (b: ^ByteBuf, s: ^u8) {
+	buf_append(b, s);
+}
+
+pub bch :: fun (b: ^ByteBuf, ch: u8) {
+	buf_push(b, ch);
+}
+
+pub bnl :: fun (b: ^ByteBuf) {
+	buf_push(b, 10 as u8);
+}
+
+pub bu64 :: fun (b: ^ByteBuf, v: u64) {
+	buf_append_u64(b, v);
+}
+
+pub bi64 :: fun (b: ^ByteBuf, v: i64) {
+	buf_append_i64(b, v);
+}
+
+pub bi32 :: fun (b: ^ByteBuf, v: i32) {
+	buf_append_i32(b, v);
+}
+
+// ---------------------------------------------------------------------------
+// PtrVec wrappers.  Element pointers travel through `^u8`; callers cast back
+// to their concrete pointer type.
+// ---------------------------------------------------------------------------
+
+// Dynamic vectors and maps are allocated on the heap and referred to through
+// `^u8` handles.  The handle indirection keeps imported std struct types out
+// of this compiler's own struct definitions, which the bootstrap compiler
+// requires because it emits imported types after the importing file's types.
+pub pv_new :: fun () ^u8 {
+	p := xmalloc(sizeof(PtrVec)) as ^PtrVec;
+	(^p) = ptrvec_new();
+	return p as ^u8;
+}
+
+pub pv_push :: fun (v: ^u8, item: ^u8) {
+	if !ptrvec_push(v as ^PtrVec, item) {
+		die("out of memory growing vector");
+	}
+}
+
+pub pv_get :: fun (v: ^u8, i: u64) ^u8 {
+	return ptrvec_get(v as ^PtrVec, i);
+}
+
+pub pv_len :: fun (v: ^u8) u64 {
+	return ptrvec_len(v as ^PtrVec);
+}
+
+pub uv_new :: fun () ^u8 {
+	p := xmalloc(sizeof(U64Vec)) as ^U64Vec;
+	(^p) = u64vec_new();
+	return p as ^u8;
+}
+
+pub uv_push :: fun (v: ^u8, item: u64) {
+	if !u64vec_push(v as ^U64Vec, item) {
+		die("out of memory growing id vector");
+	}
+}
+
+pub uv_get :: fun (v: ^u8, i: u64) u64 {
+	return u64vec_get(v as ^U64Vec, i);
+}
+
+pub uv_len :: fun (v: ^u8) u64 {
+	return u64vec_len(v as ^U64Vec);
+}
+
+pub uv_pop :: fun (v: ^u8) {
+	p := v as ^U64Vec;
+	if (^p).len > (0 as u64) {
+		(^p).len -= (1 as u64);
+	}
+}
+
+pub sm_new :: fun () ^u8 {
+	p := xmalloc(sizeof(StrMap)) as ^StrMap;
+	(^p) = strmap_new();
+	return p as ^u8;
+}
+
+pub sm_put :: fun (m: ^u8, key: ^u8, val: u64) {
+	if !strmap_put(m as ^StrMap, key, val) {
+		die("out of memory growing map");
+	}
+}
+
+pub sm_get :: fun (m: ^u8, key: ^u8) i64 {
+	return strmap_get(m as ^StrMap, key);
+}
+
+pub sm_has :: fun (m: ^u8, key: ^u8) bool {
+	return strmap_has(m as ^StrMap, key);
+}
+
+// ---------------------------------------------------------------------------
+// Token spelling table for punctuation and operators.  Entries are in the
+// same order as the contiguous token ids T_LPAREN..T_SHR_EQ in ast.chi, so
+// entry N has token id TOK_OP_BASE + N.  Shared by the lexer and codegen.
+// ---------------------------------------------------------------------------
+
+pub TOK_OP_BASE :: 5;
+pub OP_TABLE :: "( ) [ ] { } : :: := ; , . + - * / % ^ & | ~ ! @ = == != < <= > >= && || << >> += -= *= /= %= &= |= ^= ~= &&= ||= <<= >>=";
+
+// Copy of the spelling of operator token `kind`, or "?" if out of range.
+pub op_word :: fun (kind: i32) ^u8 {
+	return word_at(OP_TABLE, kind - TOK_OP_BASE);
+}
+
+// ---------------------------------------------------------------------------
+// Path helpers (lexical only; no filesystem access).
+// ---------------------------------------------------------------------------
+
+pub path_dir :: fun (path: ^u8) ^u8 {
+	n := str_len(path);
+	if n == (0 as u64) {
+		return dup_str(".");
+	}
+	i := n;
+	while i > (0 as u64) && path[i - (1 as u64)] != (47 as u8) {
+		i -= (1 as u64);
+	}
+	if i == (0 as u64) {
+		return dup_str(".");
+	}
+	if i == (1 as u64) {
+		return dup_str("/");
+	}
+	return dup_bytes(path, i - (1 as u64));
+}
+
+pub path_join :: fun (dir: ^u8, rel: ^u8) ^u8 {
+	if rel[0] == (47 as u8) {
+		return dup_str(rel);
+	}
+	if dir == (0 as ^u8) || dir[0] == (0 as u8) || str_eq(dir, ".") {
+		return dup_str(rel);
+	}
+	n := str_len(dir);
+	b := buf_new(n + str_len(rel) + (2 as u64));
+	buf_append(@b, dir);
+	if dir[n - (1 as u64)] != (47 as u8) {
+		buf_push(@b, 47 as u8);
+	}
+	buf_append(@b, rel);
+	res := dup_str(buf_str(@b));
+	buf_free(@b);
+	return res;
+}
+
+// Collapse `.`, `..` and repeated slashes without touching the filesystem.
+pub path_normalize :: fun (path: ^u8) ^u8 {
+	abs := false;
+	len := str_len(path);
+	if len > (0 as u64) && path[0] == (47 as u8) {
+		abs = true;
+	}
+	segs := pv_new();
+	n : u64 = 0;
+	i : u64 = 0;
+	while i < len {
+		while i < len && path[i] == (47 as u8) {
+			i += (1 as u64);
+		}
+		if i >= len {
+			break;
+		}
+		start := i;
+		while i < len && path[i] != (47 as u8) {
+			i += (1 as u64);
+		}
+		slen := i - start;
+		if slen == (1 as u64) && path[start] == (46 as u8) {
+			continue;
+		}
+		if slen == (2 as u64) && path[start] == (46 as u8) && path[start + (1 as u64)] == (46 as u8) {
+			if n > (0 as u64) {
+				top := pv_get(segs, n - (1 as u64));
+				if !str_eq(top, "..") {
+					n -= (1 as u64);
+					continue;
+				}
+			}
+			if abs {
+				continue;
+			}
+		}
+		seg := dup_bytes(path + start, slen);
+		pv_push(segs, seg);
+		n += (1 as u64);
+	}
+	b := buf_new(len + (2 as u64));
+	if abs {
+		buf_push(@b, 47 as u8);
+	}
+	j : u64 = 0;
+	while j < n {
+		if j > (0 as u64) {
+			buf_push(@b, 47 as u8);
+		}
+		buf_append(@b, pv_get(segs, j));
+		j += (1 as u64);
+	}
+	if buf_len(@b) == (0 as u64) {
+		buf_push(@b, 46 as u8);
+	}
+	res := dup_str(buf_str(@b));
+	buf_free(@b);
+	return res;
+}
+
+// Parse a lexed integer literal (decimal, 0x hex or 0b binary) as u64.
+// Overflow wraps, matching two's-complement literal handling in C.
+pub parse_int_raw :: fun (text: ^u8) u64 {
+	base : u64 = 10;
+	i : u64 = 0;
+	if text[0] == (48 as u8) {
+		c := text[1];
+		if c == (120 as u8) || c == (88 as u8) {
+			base = 16;
+			i = 2;
+		} else if c == (98 as u8) || c == (66 as u8) {
+			base = 2;
+			i = 2;
+		}
+	}
+	val : u64 = 0;
+	while text[i] != (0 as u8) {
+		c := text[i];
+		d : u64 = 0;
+		if c >= (48 as u8) && c <= (57 as u8) {
+			d = (c as u64) - (48 as u64);
+		} else if c >= (97 as u8) && c <= (102 as u8) {
+			d = ((c as u64) - (97 as u64)) + (10 as u64);
+		} else if c >= (65 as u8) && c <= (70 as u8) {
+			d = ((c as u64) - (65 as u64)) + (10 as u64);
+		}
+		val = val * base + d;
+		i += (1 as u64);
+	}
+	return val;
+}

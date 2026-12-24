@@ -1,0 +1,194 @@
+// std.map: non-generic string-keyed hash map with u64 values.
+//
+// `StrMap` is an open-addressing hash table using FNV-1a hashing. Lookups
+// borrow the key pointer; `strmap_put` duplicates the key with `str_dup` and
+// owns the copy until the entry is cleared or the map is freed. Values are
+// stored as full u64 bit patterns; `strmap_get` returns -1 for a missing key,
+// so callers storing values with the top bit set should use `strmap_has`.
+
+import "mem.chi";
+import "str.chi";
+
+pub StrMapEntry :: struct {
+	key: ^u8;
+	value: u64;
+	used: u8;
+}
+
+pub StrMap :: struct {
+	entries: ^StrMapEntry;
+	cap: u64;
+	len: u64;
+}
+
+STRMAP_INITIAL_CAP :: 8 as u64;
+STRMAP_FNV_OFFSET :: 14695981039346656037 as u64;
+STRMAP_FNV_PRIME :: 1099511628211 as u64;
+
+// FNV-1a hash of a NUL-terminated string.
+strmap_hash :: fun (text: ^u8) u64 {
+	h : u64 = STRMAP_FNV_OFFSET;
+	i : u64 = 0;
+	while text[i] != (0 as u8) {
+		h = h ^ (text[i] as u64);
+		h = h * STRMAP_FNV_PRIME;
+		i += (1 as u64);
+	}
+	return h;
+}
+
+// Index of `key` in the table, or -1 when absent.
+strmap_lookup :: fun (m: ^StrMap, key: ^u8) i64 {
+	if key == (0 as ^u8) || (^m).entries == (0 as ^StrMapEntry) || (^m).cap == (0 as u64) {
+		return -1 as i64;
+	}
+	entries := (^m).entries;
+	cap := (^m).cap;
+	slot := strmap_hash(key) % cap;
+	first : u64 = slot;
+	while entries[slot].used != (0 as u8) {
+		if str_eq(entries[slot].key, key) {
+			return slot as i64;
+		}
+		slot = (slot + (1 as u64)) % cap;
+		if slot == first {
+			break;
+		}
+	}
+	return -1 as i64;
+}
+
+// Insert or replace `key` in a table that already has room.
+strmap_place :: fun (entries: ^StrMapEntry, cap: u64, key: ^u8, value: u64) {
+	slot := strmap_hash(key) % cap;
+	while entries[slot].used != (0 as u8) {
+		if str_eq(entries[slot].key, key) {
+			entries[slot].value = value;
+			return;
+		}
+		slot = (slot + (1 as u64)) % cap;
+	}
+	entries[slot].key = key;
+	entries[slot].value = value;
+	entries[slot].used = 1 as u8;
+}
+
+// Allocate the initial table or double the existing one and rehash.
+strmap_grow :: fun (m: ^StrMap) bool {
+	old_entries := (^m).entries;
+	old_cap := (^m).cap;
+	newcap := STRMAP_INITIAL_CAP;
+	if old_cap != (0 as u64) {
+		newcap = old_cap * (2 as u64);
+	}
+	new_entries := (mem_alloc(newcap * sizeof(StrMapEntry))) as ^StrMapEntry;
+	if new_entries == (0 as ^StrMapEntry) {
+		return false;
+	}
+	mem_zero(new_entries as ^u8, newcap * sizeof(StrMapEntry));
+	i : u64 = 0;
+	while i < old_cap {
+		if old_entries[i].used != (0 as u8) {
+			strmap_place(new_entries, newcap, old_entries[i].key, old_entries[i].value);
+		}
+		i += (1 as u64);
+	}
+	if old_entries != (0 as ^StrMapEntry) {
+		mem_free(old_entries as ^u8);
+	}
+	(^m).entries = new_entries;
+	(^m).cap = newcap;
+	return true;
+}
+
+pub strmap_new :: fun () StrMap {
+	return StrMap { entries: 0 as ^StrMapEntry, cap: 0 as u64, len: 0 as u64 };
+}
+
+// Free duplicated keys and the entry table, resetting the map.
+pub strmap_free :: fun (m: ^StrMap) {
+	entries := (^m).entries;
+	cap := (^m).cap;
+	if entries != (0 as ^StrMapEntry) {
+		i : u64 = 0;
+		while i < cap {
+			if entries[i].used != (0 as u8) && entries[i].key != (0 as ^u8) {
+				mem_free(entries[i].key);
+			}
+			i += (1 as u64);
+		}
+		mem_free(entries as ^u8);
+	}
+	(^m).entries = 0 as ^StrMapEntry;
+	(^m).cap = 0 as u64;
+	(^m).len = 0 as u64;
+}
+
+// Remove all entries, freeing duplicated keys, and keep the table allocation.
+pub strmap_clear :: fun (m: ^StrMap) {
+	entries := (^m).entries;
+	cap := (^m).cap;
+	if entries != (0 as ^StrMapEntry) {
+		i : u64 = 0;
+		while i < cap {
+			if entries[i].used != (0 as u8) && entries[i].key != (0 as ^u8) {
+				mem_free(entries[i].key);
+			}
+			i += (1 as u64);
+		}
+		mem_zero(entries as ^u8, cap * sizeof(StrMapEntry));
+	}
+	(^m).len = 0 as u64;
+}
+
+pub strmap_len :: fun (m: ^StrMap) u64 {
+	return (^m).len;
+}
+
+// Value for `key`, or -1 when missing. Values with the top bit set come back
+// negative; test presence with `strmap_has` for those.
+pub strmap_get :: fun (m: ^StrMap, key: ^u8) i64 {
+	idx := strmap_lookup(m, key);
+	if idx < (0 as i64) {
+		return -1 as i64;
+	}
+	entries := (^m).entries;
+	value := entries[idx as u64].value;
+	return value as i64;
+}
+
+pub strmap_has :: fun (m: ^StrMap, key: ^u8) bool {
+	idx := strmap_lookup(m, key);
+	return idx >= (0 as i64);
+}
+
+// Insert or replace the value for `key`. The map owns a fresh copy of the
+// key; the table grows by doubling when the load would exceed 50%.
+pub strmap_put :: fun (m: ^StrMap, key: ^u8, value: u64) bool {
+	if key == (0 as ^u8) {
+		return false;
+	}
+	if (^m).cap != (0 as u64) {
+		idx := strmap_lookup(m, key);
+		if idx >= (0 as i64) {
+			(^m).entries[idx as u64].value = value;
+			return true;
+		}
+		if ((^m).len + (1 as u64)) * (2 as u64) > (^m).cap {
+			if !strmap_grow(m) {
+				return false;
+			}
+		}
+	} else {
+		if !strmap_grow(m) {
+			return false;
+		}
+	}
+	copied := str_dup(key);
+	if copied == (0 as ^u8) {
+		return false;
+	}
+	strmap_place((^m).entries, (^m).cap, copied, value);
+	(^m).len += (1 as u64);
+	return true;
+}

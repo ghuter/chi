@@ -1,0 +1,138 @@
+// std.fs: file IO and path existence through C library calls.
+import "std/prelude.chi";
+import "std/fs.chi";
+
+main :: fun () i32 {
+	path := "/tmp/chi-std-fs-data-9a3c7f.txt";
+	missing := "/tmp/chi-std-fs-missing-9a3c7f.txt";
+	nodir := "/tmp/chi-std-fs-nodir-9a3c7f/file.txt";
+
+	if fs_exists(missing) {
+		io_println("fs missing path unexpectedly exists");
+		return 1;
+	}
+	mf := fs_read_file(missing);
+	if mf.data != (0 as ^u8) || mf.len != (0 as u64)
+		|| fs_open_read(missing) >= 0 {
+		io_println("fs missing file failed");
+		return 1;
+	}
+
+	envp := fs_getenv("PATH");
+	if envp == (0 as ^u8) || str_len(envp) == (0 as u64) {
+		io_println("fs_getenv PATH failed");
+		return 1;
+	}
+	if fs_getenv("CHI_STDLIB_TEST_UNSET_9A3C7F") != (0 as ^u8)
+		|| fs_getenv((0 as ^u8)) != (0 as ^u8) {
+		io_println("fs_getenv unset failed");
+		return 1;
+	}
+
+	fd := fs_open_write(path);
+	if fd < 0 {
+		io_println("fs_open_write failed");
+		return 1;
+	}
+	if !fs_write_fd(fd, "hello", 5 as u64) || fs_close(fd) != 0 {
+		io_println("fs_write_fd failed");
+		return 1;
+	}
+	if !fs_exists(path) {
+		io_println("fs_exists after write failed");
+		return 1;
+	}
+	f := fs_read_file(path);
+	if f.data == (0 as ^u8) || f.len != (5 as u64) || !str_eq(f.data, "hello")
+		|| f.data[5] != (0 as u8) {
+		io_println("fs_read_file failed");
+		return 1;
+	}
+	mem_free(f.data);
+
+	// Rewrite with shorter contents: open must truncate.
+	if !fs_write_file(path, "bye", 3 as u64) {
+		io_println("fs_write_file rewrite failed");
+		return 1;
+	}
+	f = fs_read_file(path);
+	if f.data == (0 as ^u8) || f.len != (3 as u64) || !str_eq(f.data, "bye")
+		|| f.data[3] != (0 as u8) {
+		io_println("fs_read_file rewrite failed");
+		return 1;
+	}
+	mem_free(f.data);
+
+	if !fs_write_file(path, "", 0 as u64) {
+		io_println("fs_write_file empty failed");
+		return 1;
+	}
+	f = fs_read_file(path);
+	if f.data == (0 as ^u8) || f.len != (0 as u64) || f.data[0] != (0 as u8)
+		|| !str_is_empty(f.data) {
+		io_println("fs_read_file empty failed");
+		return 1;
+	}
+	mem_free(f.data);
+
+	// Explicit read fd API.
+	if !fs_write_file(path, "abcdef", 6 as u64) {
+		io_println("fs_write_file fd test failed");
+		return 1;
+	}
+	rfd := fs_open_read(path);
+	if rfd < 0 {
+		io_println("fs_open_read failed");
+		return 1;
+	}
+	rf := fs_read_fd(rfd);
+	if fs_close(rfd) != 0 || rf.data == (0 as ^u8) || rf.len != (6 as u64)
+		|| !str_eq(rf.data, "abcdef") || rf.data[6] != (0 as u8) {
+		io_println("fs_read_fd failed");
+		return 1;
+	}
+	mem_free(rf.data);
+
+	// Larger than the initial 4096-byte buffer: growth and NUL terminator.
+	size : u64 = 10000 as u64;
+	raw := mem_alloc(size);
+	if raw == (0 as ^u8) {
+		io_println("fs raw alloc failed");
+		return 1;
+	}
+	i : u64 = 0;
+	while i < size {
+		raw[i] = (i % (251 as u64)) as u8;
+		i += (1 as u64);
+	}
+	if !fs_write_file(path, raw, size) {
+		io_println("fs_write_file big failed");
+		return 1;
+	}
+	big := fs_read_file(path);
+	if big.data == (0 as ^u8) || big.len != size
+		|| mem_cmp(big.data, raw, size) != 0 || big.data[size] != (0 as u8) {
+		io_println("fs_read_file big failed");
+		return 1;
+	}
+	mem_free(big.data);
+	mem_free(raw);
+
+	// Failure and error paths.
+	bad := fs_read_fd(-1);
+	if bad.data != (0 as ^u8) || bad.len != (0 as u64)
+		|| fs_write_fd(-1, "x", 1 as u64)
+		|| fs_write_file(nodir, "x", 1 as u64)
+		|| fs_exists(nodir)
+		|| fs_open_write(nodir) >= 0
+		|| fs_close(-1) >= 0 {
+		io_println("fs error paths failed");
+		return 1;
+	}
+	if fs_exists((0 as ^u8)) || fs_getenv((0 as ^u8)) != (0 as ^u8) {
+		io_println("fs null path failed");
+		return 1;
+	}
+	io_println("fs ok");
+	return 0;
+}

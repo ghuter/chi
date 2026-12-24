@@ -1,0 +1,167 @@
+// std.buf: non-generic growable NUL-terminated byte buffer.
+//
+// `ByteBuf` is the concrete counterpart of the generic `StrBuf` builder in
+// std.fmt for code that cannot depend on generic types. The buffer owns its
+// storage; `buf_str` borrows a NUL-terminated view that stays valid until the
+// buffer is modified or freed.
+
+import "mem.chi";
+import "str.chi";
+
+pub ByteBuf :: struct {
+	data: ^u8;
+	len: u64;
+	cap: u64;
+}
+
+// Create a buffer with at least `initial_cap` bytes of capacity (minimum 16).
+// On allocation failure the buffer is empty with null data and zero capacity.
+pub buf_new :: fun (initial_cap: u64) ByteBuf {
+	want := initial_cap;
+	if want < (16 as u64) {
+		want = 16 as u64;
+	}
+	ptr := mem_alloc(want);
+	if ptr == (0 as ^u8) {
+		return ByteBuf { data: 0 as ^u8, len: 0 as u64, cap: 0 as u64 };
+	}
+	ptr[0] = 0 as u8;
+	return ByteBuf { data: ptr, len: 0 as u64, cap: want };
+}
+
+// Release the storage and reset the buffer.
+pub buf_free :: fun (b: ^ByteBuf) {
+	if (^b).data != (0 as ^u8) {
+		mem_free((^b).data);
+	}
+	(^b).data = 0 as ^u8;
+	(^b).len = 0 as u64;
+	(^b).cap = 0 as u64;
+}
+
+// Reset the contents to the empty string while keeping the allocation.
+pub buf_clear :: fun (b: ^ByteBuf) {
+	(^b).len = 0 as u64;
+	if (^b).data != (0 as ^u8) {
+		(^b).data[0] = 0 as u8;
+	}
+}
+
+pub buf_len :: fun (b: ^ByteBuf) u64 {
+	return (^b).len;
+}
+
+// Borrowed NUL-terminated view of the contents; never null.
+pub buf_str :: fun (b: ^ByteBuf) ^u8 {
+	if (^b).data == (0 as ^u8) {
+		return "";
+	}
+	return (^b).data;
+}
+
+// Ensure room for `extra` more bytes plus the terminator.
+pub buf_reserve :: fun (b: ^ByteBuf, extra: u64) bool {
+	maxu : u64 = 18446744073709551615 as u64;
+	// Keep room for the terminator; reject requests that would overflow.
+	if (^b).len >= maxu || extra >= maxu - (^b).len {
+		return false;
+	}
+	need := (^b).len + extra + (1 as u64);
+	if (^b).cap >= need {
+		return true;
+	}
+	newcap := (^b).cap;
+	if newcap < (16 as u64) {
+		newcap = 16 as u64;
+	}
+	while newcap < need {
+		if newcap > maxu / (2 as u64) {
+			newcap = need;
+		} else {
+			newcap = newcap * (2 as u64);
+		}
+	}
+	ptr := mem_realloc((^b).data, newcap);
+	if ptr == (0 as ^u8) {
+		return false;
+	}
+	(^b).data = ptr;
+	(^b).cap = newcap;
+	if (^b).len == (0 as u64) {
+		ptr[0] = 0 as u8;
+	}
+	return true;
+}
+
+// Append one byte.
+pub buf_push :: fun (b: ^ByteBuf, ch: u8) bool {
+	if !buf_reserve(b, 1 as u64) {
+		return false;
+	}
+	data := (^b).data;
+	data[(^b).len] = ch;
+	(^b).len += (1 as u64);
+	data[(^b).len] = 0 as u8;
+	return true;
+}
+
+// Append `count` raw bytes and terminate. Embedded NUL bytes are kept in the
+// buffer and counted by `buf_len`, but `buf_str` stops at the first NUL.
+pub buf_append_bytes :: fun (b: ^ByteBuf, data: ^u8, count: u64) bool {
+	if count == (0 as u64) {
+		return true;
+	}
+	if data == (0 as ^u8) {
+		return false;
+	}
+	if !buf_reserve(b, count) {
+		return false;
+	}
+	dst := (^b).data;
+	base := (^b).len;
+	i : u64 = 0;
+	while i < count {
+		dst[base + i] = data[i];
+		i += (1 as u64);
+	}
+	(^b).len = base + count;
+	dst[(^b).len] = 0 as u8;
+	return true;
+}
+
+// Append a NUL-terminated string.
+pub buf_append :: fun (b: ^ByteBuf, text: ^u8) bool {
+	if text == (0 as ^u8) {
+		return false;
+	}
+	return buf_append_bytes(b, text, str_len(text));
+}
+
+// Append the decimal representation of an unsigned 64-bit integer.
+pub buf_append_u64 :: fun (b: ^ByteBuf, value: u64) bool {
+	if value >= (10 as u64) {
+		if !buf_append_u64(b, value / (10 as u64)) {
+			return false;
+		}
+	}
+	digit := (value % (10 as u64)) as u8;
+	return buf_push(b, (digit + (48 as u8)) as u8);
+}
+
+// Append the decimal representation of a signed 64-bit integer.
+pub buf_append_i64 :: fun (b: ^ByteBuf, value: i64) bool {
+	if value < (0 as i64) {
+		if !buf_push(b, 45 as u8) {
+			return false;
+		}
+		// Negate in unsigned arithmetic so the i64 minimum is handled safely.
+		mag : u64 = (0 as u64) - (value as u64);
+		return buf_append_u64(b, mag);
+	}
+	return buf_append_u64(b, value as u64);
+}
+
+// Append the decimal representation of a signed 32-bit integer.
+pub buf_append_i32 :: fun (b: ^ByteBuf, value: i32) bool {
+	return buf_append_i64(b, value as i64);
+}

@@ -1,0 +1,4 @@
+value :: fun () i32 {
+	return "not an integer";
+}
+main :: fun () i32 { return value(); }

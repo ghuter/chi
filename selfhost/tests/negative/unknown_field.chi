@@ -1,0 +1,5 @@
+Point :: struct { x: i32; }
+main :: fun () i32 {
+	p := Point { x: 1 };
+	return p.z;
+}

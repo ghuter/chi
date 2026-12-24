@@ -1,0 +1,161 @@
+// std.buf: non-generic growable NUL-terminated byte buffer.
+import "std/prelude.chi";
+import "std/buf.chi";
+
+main :: fun () i32 {
+	b := buf_new(0 as u64);
+	if b.data == (0 as ^u8) || b.cap < (16 as u64) || buf_len(@b) != (0 as u64)
+		|| b.data[0] != (0 as u8) || !str_is_empty(buf_str(@b)) {
+		io_println("buf_new default failed");
+		return 1;
+	}
+	small := buf_new(4 as u64);
+	if small.cap < (16 as u64) || small.len != (0 as u64) {
+		io_println("buf_new minimum failed");
+		return 1;
+	}
+	large := buf_new(100 as u64);
+	if large.cap < (100 as u64) || large.data == (0 as ^u8) {
+		io_println("buf_new initial_cap failed");
+		return 1;
+	}
+	buf_free(@large);
+
+	failed := buf_new(18446744073709551615 as u64);
+	if failed.cap != (0 as u64) || failed.data != (0 as ^u8) || failed.len != (0 as u64)
+		|| buf_str(@failed) == (0 as ^u8) || !str_is_empty(buf_str(@failed)) {
+		io_println("buf_new allocation failure failed");
+		return 1;
+	}
+	buf_free(@failed);
+
+	empty := ByteBuf { data: 0 as ^u8, len: 0 as u64, cap: 0 as u64 };
+	view := buf_str(@empty);
+	if view == (0 as ^u8) || !str_is_empty(view) || buf_len(@empty) != (0 as u64) {
+		io_println("buf_str empty storage failed");
+		return 1;
+	}
+
+	if !buf_push(@b, 72 as u8) || !buf_push(@b, 105 as u8) {
+		io_println("buf_push failed");
+		return 1;
+	}
+	if buf_len(@b) != (2 as u64) || !str_eq(buf_str(@b), "Hi") || b.data[2] != (0 as u8) {
+		io_println("buf_push content failed");
+		return 1;
+	}
+	if !buf_append(@b, " there") {
+		io_println("buf_append failed");
+		return 1;
+	}
+	if buf_len(@b) != (8 as u64) || !str_eq(buf_str(@b), "Hi there") {
+		io_println("buf_append content failed");
+		return 1;
+	}
+	if buf_append(@b, (0 as ^u8)) {
+		io_println("buf_append null failed");
+		return 1;
+	}
+
+	cap_before := b.cap;
+	if !buf_reserve(@b, 4096 as u64) {
+		io_println("buf_reserve failed");
+		return 1;
+	}
+	if b.cap <= cap_before || b.cap < (4105 as u64) || !str_eq(buf_str(@b), "Hi there") {
+		io_println("buf_reserve growth failed");
+		return 1;
+	}
+	cap_after := b.cap;
+	if !buf_reserve(@b, 1 as u64) || b.cap != cap_after {
+		io_println("buf_reserve no-op failed");
+		return 1;
+	}
+	if buf_reserve(@b, 18446744073709551615 as u64) || !str_eq(buf_str(@b), "Hi there") {
+		io_println("buf_reserve overflow failed");
+		return 1;
+	}
+
+	raw := mem_alloc(3 as u64);
+	if raw == (0 as ^u8) {
+		io_println("raw alloc failed");
+		return 1;
+	}
+	raw[0] = 97 as u8;
+	raw[1] = 0 as u8;
+	raw[2] = 98 as u8;
+	buf_clear(@b);
+	cap_clear := b.cap;
+	if buf_len(@b) != (0 as u64) || b.cap != cap_clear || b.data[0] != (0 as u8)
+		|| !str_is_empty(buf_str(@b)) {
+		io_println("buf_clear failed");
+		return 1;
+	}
+	if !buf_append_bytes(@b, raw, 3 as u64) {
+		io_println("buf_append_bytes failed");
+		return 1;
+	}
+	if buf_len(@b) != (3 as u64) || b.data[0] != (97 as u8) || b.data[1] != (0 as u8)
+		|| b.data[2] != (98 as u8) || b.data[3] != (0 as u8) || !str_eq(buf_str(@b), "a") {
+		io_println("buf_append_bytes content failed");
+		return 1;
+	}
+	if !buf_append_bytes(@b, (0 as ^u8), 0 as u64)
+		|| buf_append_bytes(@b, (0 as ^u8), 1 as u64) {
+		io_println("buf_append_bytes null/count failed");
+		return 1;
+	}
+	mem_free(raw);
+
+	buf_clear(@b);
+	if !buf_push(@b, 65 as u8) {
+		io_println("buf_push after clear failed");
+		return 1;
+	}
+	i : u64 = 0;
+	while i < (500 as u64) {
+		if !buf_push(@b, 66 as u8) {
+			io_println("buf_push growth failed");
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	if buf_len(@b) != (501 as u64) || b.data[0] != (65 as u8)
+		|| b.data[500] != (66 as u8) || b.data[501] != (0 as u8) {
+		io_println("buf_push growth content failed");
+		return 1;
+	}
+	buf_free(@b);
+	if b.data != (0 as ^u8) || b.len != (0 as u64) || b.cap != (0 as u64)
+		|| !str_is_empty(buf_str(@b)) {
+		io_println("buf_free failed");
+		return 1;
+	}
+	buf_free(@b);
+	buf_free(@small);
+
+	n := buf_new(0 as u64);
+	i64max : i64 = 9223372036854775807 as i64;
+	i64min : i64 = ((0 as i64) - i64max) - (1 as i64);
+	i32max : i32 = 2147483647 as i32;
+	i32min : i32 = ((0 as i32) - i32max) - (1 as i32);
+	if !buf_append_i64(@n, i64min) || !buf_append(@n, "|")
+		|| !buf_append_i64(@n, i64max) || !buf_append(@n, "|")
+		|| !buf_append_i64(@n, -12345 as i64) || !buf_append(@n, "|")
+		|| !buf_append_i64(@n, 0 as i64) || !buf_append(@n, "|")
+		|| !buf_append_u64(@n, 18446744073709551615 as u64) || !buf_append(@n, "|")
+		|| !buf_append_u64(@n, 0 as u64) || !buf_append(@n, "|")
+		|| !buf_append_i32(@n, i32min) || !buf_append(@n, "|")
+		|| !buf_append_i32(@n, i32max) {
+		io_println("buf numeric append failed");
+		return 1;
+	}
+	want := "-9223372036854775808|9223372036854775807|-12345|0|18446744073709551615|0|-2147483648|2147483647";
+	if !str_eq(buf_str(@n), want) {
+		io_println("buf numeric content failed");
+		return 1;
+	}
+	buf_free(@n);
+	io_println("buf ok");
+	return 0;
+}

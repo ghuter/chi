@@ -1,0 +1,369 @@
+// lexer.chi: tokenizer for the core Chi language.
+
+import "ast.chi";
+import "util.chi";
+import "std/buf.chi";
+import "std/str.chi";
+
+Lexer :: struct {
+	file: i32;
+	data: ^u8;
+	len: u64;
+	pos: u64;
+	line: i32;
+	col: i32;
+}
+
+// Keyword table in the same order as the T_IF..T_IN token constants.
+keyword_kind :: fun (data: ^u8, start: u64, len: u64) i32 {
+	table := "if else while for return break continue fun struct enum import pub as sizeof true false impl signature skeleton define in";
+	pos : u64 = 0;
+	idx : i32 = 0;
+	while table[pos] != (0 as u8) {
+		wstart := pos;
+		while table[pos] != (0 as u8) && table[pos] != (32 as u8) {
+			pos += (1 as u64);
+		}
+		wlen := pos - wstart;
+		if wlen == len {
+			ok := true;
+			j : u64 = 0;
+			while j < len {
+				if table[wstart + j] != data[start + j] {
+					ok = false;
+					break;
+				}
+				j += (1 as u64);
+			}
+			if ok {
+				return T_IF + idx;
+			}
+		}
+		if table[pos] == (32 as u8) {
+			pos += (1 as u64);
+		}
+		idx += 1;
+	}
+	return T_IDENT;
+}
+
+lx_cur :: fun (lx: ^Lexer) u8 {
+	if (^lx).pos >= (^lx).len {
+		return 0 as u8;
+	}
+	return (^lx).data[(^lx).pos];
+}
+
+lx_peek_at :: fun (lx: ^Lexer, off: u64) u8 {
+	p := (^lx).pos + off;
+	if p >= (^lx).len {
+		return 0 as u8;
+	}
+	return (^lx).data[p];
+}
+
+lx_adv :: fun (lx: ^Lexer) {
+	if (^lx).pos >= (^lx).len {
+		return;
+	}
+	ch := (^lx).data[(^lx).pos];
+	(^lx).pos += (1 as u64);
+	if ch == (10 as u8) {
+		(^lx).line += 1;
+		(^lx).col = 1;
+	} else {
+		(^lx).col += 1;
+	}
+}
+
+push_token :: fun (c: ^Ctx, lx: ^Lexer, f: ^File, kind: i32, line: i32, col: i32, data: ^u8, start: u64, len: u64) {
+	tok := xcalloc(sizeof(Token)) as ^Token;
+	(^tok).kind = kind;
+	(^tok).file = (^lx).file;
+	(^tok).line = line;
+	(^tok).col = col;
+	(^tok).text = dup_bytes(data + start, len);
+	(^tok).len = len;
+	pv_push((^f).toks, tok as ^u8);
+}
+
+is_digit :: fun (ch: u8) bool {
+	return ch >= (48 as u8) && ch <= (57 as u8);
+}
+
+is_ident_start :: fun (ch: u8) bool {
+	if ch >= (65 as u8) && ch <= (90 as u8) {
+		return true;
+	}
+	if ch >= (97 as u8) && ch <= (122 as u8) {
+		return true;
+	}
+	return ch == (95 as u8);
+}
+
+is_ident_cont :: fun (ch: u8) bool {
+	if is_ident_start(ch) {
+		return true;
+	}
+	return is_digit(ch);
+}
+
+lex_error :: fun (c: ^Ctx, lx: ^Lexer, line: i32, col: i32, msg: ^u8) {
+	err_at(file_path(c, (^lx).file), line, col, msg);
+}
+
+// Scan a numeric literal and push it.  Raw spelling is preserved in the token
+// text so code generation never truncates large literals.
+lex_number :: fun (c: ^Ctx, lx: ^Lexer, f: ^File) {
+	start := (^lx).pos;
+	line := (^lx).line;
+	col := (^lx).col;
+	is_float := false;
+	if lx_cur(lx) == (48 as u8) {
+		c1 := lx_peek_at(lx, 1 as u64);
+		if c1 == (120 as u8) || c1 == (88 as u8) {
+			lx_adv(lx);
+			lx_adv(lx);
+			while is_digit(lx_cur(lx)) || (lx_cur(lx) >= (97 as u8) && lx_cur(lx) <= (102 as u8)) || (lx_cur(lx) >= (65 as u8) && lx_cur(lx) <= (70 as u8)) {
+				lx_adv(lx);
+			}
+			push_token(c, lx, f, T_INT, line, col, (^lx).data, start, (^lx).pos - start);
+			return;
+		}
+		if c1 == (98 as u8) || c1 == (66 as u8) {
+			lx_adv(lx);
+			lx_adv(lx);
+			while lx_cur(lx) == (48 as u8) || lx_cur(lx) == (49 as u8) {
+				lx_adv(lx);
+			}
+			push_token(c, lx, f, T_INT, line, col, (^lx).data, start, (^lx).pos - start);
+			return;
+		}
+	}
+	while is_digit(lx_cur(lx)) {
+		lx_adv(lx);
+	}
+	if lx_cur(lx) == (46 as u8) {
+		is_float = true;
+		lx_adv(lx);
+		while is_digit(lx_cur(lx)) {
+			lx_adv(lx);
+		}
+	}
+	if lx_cur(lx) == (101 as u8) || lx_cur(lx) == (69 as u8) {
+		nx := lx_peek_at(lx, 1 as u64);
+		ok := is_digit(nx) || ((nx == (43 as u8) || nx == (45 as u8)) && is_digit(lx_peek_at(lx, 2 as u64)));
+		if ok {
+			is_float = true;
+			lx_adv(lx);
+			if lx_cur(lx) == (43 as u8) || lx_cur(lx) == (45 as u8) {
+				lx_adv(lx);
+			}
+			while is_digit(lx_cur(lx)) {
+				lx_adv(lx);
+			}
+		}
+	}
+	if is_float {
+		push_token(c, lx, f, T_FLOAT, line, col, (^lx).data, start, (^lx).pos - start);
+	} else {
+		push_token(c, lx, f, T_INT, line, col, (^lx).data, start, (^lx).pos - start);
+	}
+}
+
+lex_string :: fun (c: ^Ctx, lx: ^Lexer, f: ^File) {
+	line := (^lx).line;
+	col := (^lx).col;
+	lx_adv(lx);
+	start := (^lx).pos;
+	while true {
+		ch := lx_cur(lx);
+		if (^lx).pos >= (^lx).len {
+			lex_error(c, lx, line, col, "unterminated string literal");
+		}
+		if ch == (92 as u8) {
+			// Preserve the escape verbatim; consume the escaped byte too so an
+			// escaped quote does not end the literal.
+			lx_adv(lx);
+			if (^lx).pos >= (^lx).len {
+				lex_error(c, lx, line, col, "unterminated string literal");
+			}
+			lx_adv(lx);
+			continue;
+		}
+		if ch == (34 as u8) {
+			break;
+		}
+		lx_adv(lx);
+	}
+	end := (^lx).pos;
+	lx_adv(lx);
+	push_token(c, lx, f, T_STRING, line, col, (^lx).data, start, end - start);
+}
+
+lex_ident :: fun (c: ^Ctx, lx: ^Lexer, f: ^File) {
+	start := (^lx).pos;
+	line := (^lx).line;
+	col := (^lx).col;
+	lx_adv(lx);
+	while is_ident_cont(lx_cur(lx)) {
+		lx_adv(lx);
+	}
+	end := (^lx).pos;
+	kind := keyword_kind((^lx).data, start, end - start);
+	push_token(c, lx, f, kind, line, col, (^lx).data, start, end - start);
+}
+
+// Longest-match scan against OP_TABLE; sets out_len and returns the token id
+// (or 0 when no punctuation/operator starts at start).
+match_operator :: fun (data: ^u8, start: u64, remaining: u64, out_len: ^u64) i32 {
+	table := OP_TABLE;
+	pos : u64 = 0;
+	idx : i32 = 0;
+	best : i32 = 0;
+	bestlen : u64 = 0;
+	while table[pos] != (0 as u8) {
+		wstart := pos;
+		while table[pos] != (0 as u8) && table[pos] != (32 as u8) {
+			pos += (1 as u64);
+		}
+		wlen := pos - wstart;
+		if wlen > bestlen && wlen <= remaining {
+			ok := true;
+			j : u64 = 0;
+			while j < wlen {
+				if table[wstart + j] != data[start + j] {
+					ok = false;
+					break;
+				}
+				j += (1 as u64);
+			}
+			if ok {
+				best = TOK_OP_BASE + idx;
+				bestlen = wlen;
+			}
+		}
+		if table[pos] == (32 as u8) {
+			pos += (1 as u64);
+		}
+		idx += 1;
+	}
+	(^out_len) = bestlen;
+	return best;
+}
+
+// Lex one file into tokens, including a trailing T_EOF token.
+pub lex_file :: fun (c: ^Ctx, f: ^File, fi: i32) u64 {
+	lx := xcalloc(sizeof(Lexer)) as ^Lexer;
+	(^lx).file = fi;
+	(^lx).data = (^f).data;
+	(^lx).len = (^f).len;
+	(^lx).pos = 0;
+	(^lx).line = 1;
+	(^lx).col = 1;
+	while true {
+		ch := lx_cur(lx);
+		if (^lx).pos >= (^lx).len {
+			break;
+		}
+		// Whitespace.
+		if ch == (32 as u8) || ch == (9 as u8) || ch == (13 as u8) || ch == (10 as u8) {
+			lx_adv(lx);
+			continue;
+		}
+		// Comments.
+		if ch == (47 as u8) && lx_peek_at(lx, 1 as u64) == (47 as u8) {
+			lx_adv(lx);
+			lx_adv(lx);
+			while (^lx).pos < (^lx).len && lx_cur(lx) != (10 as u8) {
+				lx_adv(lx);
+			}
+			continue;
+		}
+		if ch == (47 as u8) && lx_peek_at(lx, 1 as u64) == (42 as u8) {
+			cline := (^lx).line;
+			ccol := (^lx).col;
+			lx_adv(lx);
+			lx_adv(lx);
+			closed := false;
+			while (^lx).pos < (^lx).len {
+				if lx_cur(lx) == (42 as u8) && lx_peek_at(lx, 1 as u64) == (47 as u8) {
+					lx_adv(lx);
+					lx_adv(lx);
+					closed = true;
+					break;
+				}
+				lx_adv(lx);
+			}
+			if !closed {
+				lex_error(c, lx, cline, ccol, "unterminated block comment");
+			}
+			continue;
+		}
+		line := (^lx).line;
+		col := (^lx).col;
+		// Literals.
+		if is_digit(ch) || (ch == (46 as u8) && is_digit(lx_peek_at(lx, 1 as u64))) {
+			lex_number(c, lx, f);
+			continue;
+		}
+		if ch == (34 as u8) {
+			lex_string(c, lx, f);
+			continue;
+		}
+		if is_ident_start(ch) {
+			lex_ident(c, lx, f);
+			continue;
+		}
+		// Operators and punctuation (longest match from the shared table).
+		start := (^lx).pos;
+		oplen : u64 = 0;
+		kind := match_operator((^lx).data, start, (^lx).len - start, @oplen);
+		if kind == 0 {
+			b := buf_new(64);
+			buf_append(@b, "unexpected character: ");
+			buf_push(@b, ch);
+			err_at(file_path(c, (^lx).file), line, col, buf_str(@b));
+		}
+		i : u64 = 0;
+		while i < oplen {
+			lx_adv(lx);
+			i += (1 as u64);
+		}
+		push_token(c, lx, f, kind, line, col, (^lx).data, start, oplen);
+	}
+	// EOF token.
+	etok := xcalloc(sizeof(Token)) as ^Token;
+	(^etok).kind = T_EOF;
+	(^etok).file = (^lx).file;
+	(^etok).line = (^lx).line;
+	(^etok).col = (^lx).col;
+	(^etok).text = dup_str("<eof>");
+	(^etok).len = 5;
+	pv_push((^f).toks, etok as ^u8);
+	return pv_len((^f).toks);
+}
+
+// Print the token stream to stderr for --debug / --tokens.
+pub dump_tokens :: fun (c: ^Ctx, f: ^File) {
+	b := buf_new(256);
+	n := pv_len((^f).toks);
+	i : u64 = 0;
+	while i < n {
+		tok := pv_get((^f).toks, i) as ^Token;
+		buf_clear(@b);
+		buf_append(@b, "[debug] token ");
+		buf_append(@b, (^f).path);
+		buf_push(@b, 58 as u8);
+		buf_append_i32(@b, (^tok).line);
+		buf_push(@b, 58 as u8);
+		buf_append_i32(@b, (^tok).col);
+		buf_append(@b, " <");
+		buf_append(@b, (^tok).text);
+		buf_append(@b, ">");
+		buf_push(@b, 10 as u8);
+		eprint(buf_str(@b));
+		i += (1 as u64);
+	}
+	buf_free(@b);
+}

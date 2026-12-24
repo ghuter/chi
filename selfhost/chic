@@ -1,0 +1,115 @@
+#!/bin/sh
+# selfhost/chic: convenience driver for the self-hosted Chi compiler
+# (selfhost/build/chic-self).  Modelled on the repository root ./chic driver:
+# generates C, optionally builds it with the system C compiler, and passes
+# --runtime plus the repository root include directory to the compiler.
+
+me=$(basename "$0")
+base=$(dirname "$(realpath "$0")")
+repo=$(CDPATH= cd -- "$base/.." && pwd) || exit 1
+compiler="$base/build/chic-self"
+runtime="$repo/runtime/c0.h"
+
+err() { printf '%s: error: %s\n' "$me" "$*" >&2; exit 1; }
+
+usage() {
+	printf 'usage: %s [-b] [-d] [--tokens] [-I dir]... [-o file.c0] [file.chi]\n' "$me"
+	printf '  -b          build the generated C into an executable\n'
+	printf '  -d, --debug trace compiler phases, tokens and AST summary to stderr\n'
+	printf '  --tokens    dump the token stream to stderr\n'
+	printf '  -I DIR      add an import search directory\n'
+	printf '  -o FILE     write the generated C to FILE\n'
+	printf '  -h          show this help\n'
+}
+
+build=0
+in=
+out=
+includes=
+extra=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-h|--help)
+		usage
+		exit 0
+		;;
+	-b)
+		build=1
+		;;
+	-d|--debug)
+		extra="$extra -d"
+		;;
+	--tokens)
+		extra="$extra --tokens"
+		;;
+	-o)
+		shift
+		[ $# -gt 0 ] || { usage >&2; exit 1; }
+		out=$1
+		;;
+	-I)
+		shift
+		[ $# -gt 0 ] || { usage >&2; exit 1; }
+		includes="${includes}$1:"
+		;;
+	-I*)
+		includes="${includes}${1#-I}:"
+		;;
+	--runtime)
+		shift
+		[ $# -gt 0 ] || { usage >&2; exit 1; }
+		runtime=$1
+		;;
+	--runtime=*)
+		runtime=${1#--runtime=}
+		;;
+	-*)
+		err "unknown option: $1"
+		;;
+	*)
+		[ -z "$in" ] || err "too many input files"
+		[ -f "$1" ] || err "not a file: $1"
+		in=$1
+		;;
+	esac
+	shift
+done
+
+if [ -z "$in" ]; then
+	[ "$build" -eq 0 ] || err "cannot build when reading from stdin"
+fi
+
+if [ -z "$out" ] && [ -n "$in" ]; then
+	out=${in%.chi}.c0
+fi
+
+run_compiler() {
+	[ -x "$compiler" ] || err "compiler not built; run 'make' in selfhost/ first"
+	if [ -n "$out" ]; then
+		if [ -n "$in" ]; then
+			# shellcheck disable=SC2086
+			CHI_INCLUDES="$includes" "$compiler" --runtime "$runtime" -I "$repo" -o "$out" $extra "$in"
+		else
+			# shellcheck disable=SC2086
+			CHI_INCLUDES="$includes" "$compiler" --runtime "$runtime" -I "$repo" -o "$out" $extra
+		fi
+	else
+		# No output specified: compile stdin to stdout.
+		# shellcheck disable=SC2086
+		CHI_INCLUDES="$includes" "$compiler" --runtime "$runtime" -I "$repo" $extra
+	fi
+}
+
+if [ "$build" -eq 0 ]; then
+	run_compiler || exit 1
+	exit 0
+fi
+
+case $out in
+	*.c0) exe=${out%.c0} ;;
+	*) exe=${out}.bin ;;
+esac
+
+run_compiler || exit 1
+"${CC:-cc}" -std=gnu11 -Wno-builtin-declaration-mismatch -x c "$out" -o "$exe" || exit 1
+printf '%s: built %s\n' "$me" "$exe"

@@ -1,0 +1,1909 @@
+// analyze.chi: symbol collection, visibility, type resolution and semantic
+// checks for the self-hosted Chi compiler.
+//
+// Passes:
+//   1. collect top-level declarations (types, functions, globals, modules)
+//   2. resolve struct fields, enum values, function signatures, module headers
+//   3. resolve and type-check global initializers in declaration order
+//   4. type-check function and module-method bodies
+
+import "ast.chi";
+import "util.chi";
+import "std/buf.chi";
+
+// ---------------------------------------------------------------------------
+// Diagnostics helpers
+// ---------------------------------------------------------------------------
+
+err_private :: fun (c: ^Ctx, n: ^Node, name: ^u8, sym: ^Sym) {
+	err5(c, n, "'", name, "' is private to ", file_path(c, (^sym).file), "");
+}
+
+// Report a type-related error using a short prefix followed by the type name.
+err_ty :: fun (c: ^Ctx, n: ^Node, prefix: ^u8, ty: i64) {
+	es := type_str(c, ty);
+	err5(c, n, prefix, es, "", "", "");
+}
+
+err_ty2 :: fun (c: ^Ctx, n: ^Node, prefix: ^u8, a: i64, mid: ^u8, b: i64) {
+	ts1 := type_str(c, a);
+	ts2 := type_str(c, b);
+	err5(c, n, prefix, ts1, mid, ts2, "");
+}
+
+err_unknown :: fun (c: ^Ctx, n: ^Node, what: ^u8, name: ^u8) {
+	err5(c, n, "undefined ", what, " '", name, "'");
+}
+
+// Human-readable type spelling used in diagnostics.
+type_str :: fun (c: ^Ctx, ty: i64) ^u8 {
+	base := ty_base(ty);
+	ptr := ty_ptr(ty);
+	name : ^u8 = "?";
+	if base > 0 && base <= BT_F64 {
+		name = prim_cname(base);
+	} else if base >= BT_USER {
+		ti := typeinfo_at(c, base);
+		if ti != 0 as ^TypeInfo {
+			name = (^ti).name;
+		}
+	}
+	b := buf_new(64);
+	buf_append(@b, name);
+	i : i32 = 0;
+	while i < ptr {
+		buf_push(@b, 42 as u8);
+		i += 1;
+	}
+	res := dup_str(buf_str(@b));
+	buf_free(@b);
+	return res;
+}
+
+// ---------------------------------------------------------------------------
+// Visibility and top-level lookup
+// ---------------------------------------------------------------------------
+
+file_is_visible :: fun (c: ^Ctx, from: i32, target: i32) bool {
+	if from == target {
+		return false;
+	}
+	seen := uv_new();
+	uv_push(seen, from as u64);
+	return visible_rec(c, from, target, seen);
+}
+
+visible_rec :: fun (c: ^Ctx, from: i32, target: i32, seen: ^u8) bool {
+	f := file_at(c, from);
+	if f == 0 as ^File {
+		return false;
+	}
+	imps := (^f).imports;
+	n := uv_len(imps);
+	i : u64 = 0;
+	while i < n {
+		idx := uv_get(imps, i) as i32;
+		if idx == target {
+			return true;
+		}
+		if !idlist_has(seen, idx as u64) {
+			uv_push(seen, idx as u64);
+			if visible_rec(c, idx, target, seen) {
+				return true;
+			}
+		}
+		i += (1 as u64);
+	}
+	return false;
+}
+
+// Find a top-level symbol visible from file `from`: own file (private or
+// public) first, then public symbols of transitively imported files.
+find_top :: fun (c: ^Ctx, from: i32, name: ^u8) ^Sym {
+	syms := ctx_syms(c);
+	n := pv_len(syms);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(syms, i) as ^Sym;
+		if (^s).file == from && str_eq((^s).name, name) {
+			return s;
+		}
+		i += (1 as u64);
+	}
+	i = 0;
+	while i < n {
+		s := pv_get(syms, i) as ^Sym;
+		if (^s).is_pub && (^s).file != from && str_eq((^s).name, name) && file_is_visible(c, from, (^s).file) {
+			return s;
+		}
+		i += (1 as u64);
+	}
+	return 0 as ^Sym;
+}
+
+// Find a matching non-public symbol in an imported file (for diagnostics).
+find_private_imported :: fun (c: ^Ctx, from: i32, name: ^u8) ^Sym {
+	syms := ctx_syms(c);
+	n := pv_len(syms);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(syms, i) as ^Sym;
+		if !(^s).is_pub && (^s).file != from && str_eq((^s).name, name) && file_is_visible(c, from, (^s).file) {
+			return s;
+		}
+		i += (1 as u64);
+	}
+	return 0 as ^Sym;
+}
+
+sym_is_module :: fun (s: ^Sym) bool {
+	k := (^s).kind;
+	if k == SymKind.Sym_Sig || k == SymKind.Sym_Impl || k == SymKind.Sym_Skel || k == SymKind.Sym_Def {
+		return true;
+	}
+	return false;
+}
+
+is_enum_type :: fun (c: ^Ctx, ty: i64) bool {
+	base := ty_base(ty);
+	if base < BT_USER {
+		return false;
+	}
+	ti := typeinfo_at(c, base);
+	if ti == 0 as ^TypeInfo {
+		return false;
+	}
+	return (^ti).kind == TK_ENUM;
+}
+
+is_struct_type :: fun (c: ^Ctx, ty: i64) bool {
+	base := ty_base(ty);
+	if base < BT_USER {
+		return false;
+	}
+	ti := typeinfo_at(c, base);
+	if ti == 0 as ^TypeInfo {
+		return false;
+	}
+	return (^ti).kind == TK_STRUCT;
+}
+
+// ---------------------------------------------------------------------------
+// Local scopes
+// ---------------------------------------------------------------------------
+
+scope_push :: fun (c: ^Ctx) {
+	sc := xcalloc(sizeof(Scope)) as ^Scope;
+	(^sc).parent = (^c).scope;
+	(^sc).syms = pv_new();
+	(^c).scope = sc;
+}
+
+scope_pop :: fun (c: ^Ctx) {
+	sc := (^c).scope;
+	if sc != 0 as ^Scope {
+		(^c).scope = (^sc).parent;
+	}
+}
+
+scope_add :: fun (c: ^Ctx, s: ^Sym) {
+	pv_push((^(^c).scope).syms, s as ^u8);
+}
+
+scope_find :: fun (c: ^Ctx, name: ^u8) ^Sym {
+	sc := (^c).scope;
+	while sc != 0 as ^Scope {
+		list := (^sc).syms;
+		n := pv_len(list);
+		i : u64 = 0;
+		while i < n {
+			s := pv_get(list, i) as ^Sym;
+			if str_eq((^s).name, name) {
+				return s;
+			}
+			i += (1 as u64);
+		}
+		sc = (^sc).parent;
+	}
+	return 0 as ^Sym;
+}
+
+scope_find_current :: fun (c: ^Ctx, name: ^u8) ^Sym {
+	sc := (^c).scope;
+	if sc == 0 as ^Scope {
+		return 0 as ^Sym;
+	}
+	list := (^sc).syms;
+	n := pv_len(list);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(list, i) as ^Sym;
+		if str_eq((^s).name, name) {
+			return s;
+		}
+		i += (1 as u64);
+	}
+	return 0 as ^Sym;
+}
+
+// ---------------------------------------------------------------------------
+// Names
+// ---------------------------------------------------------------------------
+
+make_cname :: fun (prefix: ^u8, file: i32, name: ^u8) ^u8 {
+	b := buf_new(64);
+	buf_append(@b, prefix);
+	buf_append_i32(@b, file);
+	buf_push(@b, 95 as u8);
+	buf_append(@b, name);
+	res := dup_str(buf_str(@b));
+	buf_free(@b);
+	return res;
+}
+
+make_method_cname :: fun (file: i32, mod: ^u8, method: ^u8) ^u8 {
+	b := buf_new(96);
+	buf_append(@b, "chi_m_");
+	buf_append_i32(@b, file);
+	buf_push(@b, 95 as u8);
+	buf_append(@b, mod);
+	buf_push(@b, 95 as u8);
+	buf_append(@b, method);
+	res := dup_str(buf_str(@b));
+	buf_free(@b);
+	return res;
+}
+
+local_cname :: fun (c: ^Ctx, name: ^u8) ^u8 {
+	id := (^c).next_local;
+	(^c).next_local += 1;
+	b := buf_new(64);
+	buf_push(@b, 118 as u8);
+	buf_append_i64(@b, id);
+	buf_push(@b, 95 as u8);
+	buf_append(@b, name);
+	res := dup_str(buf_str(@b));
+	buf_free(@b);
+	return res;
+}
+
+sym_duplicate_in_file :: fun (c: ^Ctx, name: ^u8, file: i32) ^Sym {
+	syms := ctx_syms(c);
+	n := pv_len(syms);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(syms, i) as ^Sym;
+		if (^s).file == file && str_eq((^s).name, name) {
+			return s;
+		}
+		i += (1 as u64);
+	}
+	return 0 as ^Sym;
+}
+
+// ---------------------------------------------------------------------------
+// Type resolution
+// ---------------------------------------------------------------------------
+
+resolve_type :: fun (c: ^Ctx, from: i32, name: ^u8, ptr: i32, n: ^Node) i64 {
+	base := prim_base(name);
+	if base != BT_NONE {
+		if base == BT_VOID && ptr > 0 {
+			err1(c, n, "cannot form a pointer to void");
+		}
+		return ty_make(base, ptr);
+	}
+	s := find_top(c, from, name);
+	if s != 0 as ^Sym {
+		if (^s).kind == SymKind.Sym_Struct || (^s).kind == SymKind.Sym_Enum {
+			return ty_make(ty_base((^s).ty), ptr);
+		}
+		err5(c, n, "'", name, "' is not a type", "", "");
+	}
+	p := find_private_imported(c, from, name);
+	if p != 0 as ^Sym {
+		err_private(c, n, name, p);
+	}
+	err5(c, n, "unknown type '", name, "'", "", "");
+	return 0 as i64;
+}
+
+// ---------------------------------------------------------------------------
+// Symbol collection (pass 1)
+// ---------------------------------------------------------------------------
+
+register_type :: fun (c: ^Ctx, node: ^Node, kind: i32, is_pub: bool) ^Sym {
+	prev := sym_duplicate_in_file(c, (^node).name, (^node).file);
+	if prev != 0 as ^Sym {
+		err5(c, node, "redeclaration of '", (^node).name, "'", "", "");
+	}
+	sk := SymKind.Sym_Struct;
+	prefix : ^u8 = "chi_s_";
+	if kind == TK_ENUM {
+		sk = SymKind.Sym_Enum;
+		prefix = "chi_e_";
+	}
+	s := sym_new(sk, (^node).name, (^node).file, (^node).line, (^node).col);
+	(^s).is_pub = is_pub;
+	(^s).node = node;
+	(^s).cname = make_cname(prefix, (^node).file, (^node).name);
+	base := BT_USER + (pv_len(ctx_types(c)) as i32);
+	(^s).ty = ty_make(base, 0);
+	ti := xcalloc(sizeof(TypeInfo)) as ^TypeInfo;
+	(^ti).kind = kind;
+	(^ti).name = (^node).name;
+	(^ti).file = (^node).file;
+	(^ti).cname = (^s).cname;
+	(^ti).def = node;
+	(^ti).state = 0;
+	pv_push(ctx_types(c), ti as ^u8);
+	node_set_sym(node, s);
+	(^node).ty = (^s).ty;
+	pv_push(ctx_syms(c), s as ^u8);
+	return s;
+}
+
+register_func :: fun (c: ^Ctx, node: ^Node, module: ^Module, module_sym: ^Sym) ^Sym {
+	if module == 0 as ^Module {
+		sk := SymKind.Sym_Func;
+		if (^node).a == 0 as ^Node {
+			sk = SymKind.Sym_Proto;
+		}
+		s := sym_new(sk, (^node).name, (^node).file, (^node).line, (^node).col);
+		(^s).is_pub = (^node).is_pub;
+		(^s).node = node;
+		if sk == SymKind.Sym_Func {
+			(^s).cname = make_cname("chi_f_", (^node).file, (^node).name);
+			pv_push(ctx_funcs(c), s as ^u8);
+		} else {
+			(^s).cname = dup_str((^node).name);
+			pv_push(ctx_protos(c), s as ^u8);
+		}
+		node_set_sym(node, s);
+		pv_push(ctx_syms(c), s as ^u8);
+		return s;
+	}
+	// Module method.
+	sk := SymKind.Sym_Func;
+	if (^module).kind == MK_SIG {
+		sk = SymKind.Sym_SigFunc;
+	} else if (^node).a == 0 as ^Node {
+		sk = SymKind.Sym_Proto;
+	}
+	s := sym_new(sk, (^node).name, (^node).file, (^node).line, (^node).col);
+	(^s).node = node;
+	(^s).module = module;
+	(^s).owner = module_sym;
+	if sk == SymKind.Sym_SigFunc {
+		(^s).cname = dup_str((^node).name);
+	} else {
+		(^s).cname = make_method_cname((^node).file, (^module).name, (^node).name);
+	}
+	if sk == SymKind.Sym_Func {
+		pv_push(ctx_funcs(c), s as ^u8);
+	}
+	node_set_sym(node, s);
+	pv_push((^module).methods, s as ^u8);
+	return s;
+}
+
+register_module :: fun (c: ^Ctx, node: ^Node, kind: i32, sk: SymKind) ^Sym {
+	prev := sym_duplicate_in_file(c, (^node).name, (^node).file);
+	if prev != 0 as ^Sym {
+		err5(c, node, "redeclaration of '", (^node).name, "'", "", "");
+	}
+	mod := xcalloc(sizeof(Module)) as ^Module;
+	(^mod).name = (^node).name;
+	(^mod).file = (^node).file;
+	(^mod).kind = kind;
+	(^mod).sig_name = (^node).text;
+	(^mod).node = node;
+	(^mod).methods = pv_new();
+	s := sym_new(sk, (^node).name, (^node).file, (^node).line, (^node).col);
+	(^s).is_pub = (^node).is_pub;
+	(^s).node = node;
+	(^s).module = mod;
+	node_set_sym(node, s);
+	pv_push(ctx_modules(c), mod as ^u8);
+	pv_push(ctx_syms(c), s as ^u8);
+	(^node).ty = 0;
+	return s;
+}
+
+collect_node :: fun (c: ^Ctx, node: ^Node) {
+	k := (^node).kind;
+	if k == NodeKind.N_Import {
+		return;
+	}
+	if k == NodeKind.N_Struct {
+		register_type(c, node, TK_STRUCT, (^node).is_pub);
+		return;
+	}
+	if k == NodeKind.N_Enum {
+		register_type(c, node, TK_ENUM, (^node).is_pub);
+		return;
+	}
+	if k == NodeKind.N_Func {
+		prev := sym_duplicate_in_file(c, (^node).name, (^node).file);
+		if prev != 0 as ^Sym {
+			err5(c, node, "redeclaration of '", (^node).name, "'", "", "");
+		}
+		register_func(c, node, 0 as ^Module, 0 as ^Sym);
+		return;
+	}
+	if k == NodeKind.N_Decl {
+		prev := sym_duplicate_in_file(c, (^node).name, (^node).file);
+		if prev != 0 as ^Sym {
+			err5(c, node, "redeclaration of '", (^node).name, "'", "", "");
+		}
+		s := sym_new(SymKind.Sym_Global, (^node).name, (^node).file, (^node).line, (^node).col);
+		(^s).is_pub = (^node).is_pub;
+		(^s).is_const = ((^node).flags & NF_CONST) != 0;
+		(^s).node = node;
+		(^s).cname = make_cname("chi_g_", (^node).file, (^node).name);
+		node_set_sym(node, s);
+		pv_push(ctx_syms(c), s as ^u8);
+		pv_push(ctx_globals(c), s as ^u8);
+		return;
+	}
+	if k == NodeKind.N_Signature {
+		ms := register_module(c, node, MK_SIG, SymKind.Sym_Sig);
+		collect_module_body(c, node, (^ms).module, ms);
+		return;
+	}
+	if k == NodeKind.N_Impl {
+		ms := register_module(c, node, MK_IMPL, SymKind.Sym_Impl);
+		collect_module_body(c, node, (^ms).module, ms);
+		return;
+	}
+	if k == NodeKind.N_Skeleton {
+		ms := register_module(c, node, MK_SKEL, SymKind.Sym_Skel);
+		collect_module_body(c, node, (^ms).module, ms);
+		return;
+	}
+	if k == NodeKind.N_Define {
+		register_module(c, node, MK_DEF, SymKind.Sym_Def);
+		return;
+	}
+	err1(c, node, "unsupported top-level declaration");
+}
+
+collect_module_body :: fun (c: ^Ctx, node: ^Node, mod: ^Module, modsym: ^Sym) {
+	body := (^node).list;
+	n := pv_len(body);
+	i : u64 = 0;
+	while i < n {
+		child := pv_get(body, i) as ^Node;
+		ck := (^child).kind;
+		if ck == NodeKind.N_Struct {
+			rt := register_type(c, child, TK_STRUCT, (^node).is_pub);
+			(^rt).is_pub = (^node).is_pub;
+		} else if ck == NodeKind.N_Enum {
+			rt := register_type(c, child, TK_ENUM, (^node).is_pub);
+			(^rt).is_pub = (^node).is_pub;
+		} else if ck == NodeKind.N_Func {
+			// Duplicate method names within a module are rejected.
+			existing := module_find_method_local(mod, (^child).name);
+			if existing != 0 as ^Sym {
+				err5(c, child, "redeclaration of module function '", (^child).name, "'", "", "");
+			}
+			if (^mod).kind != MK_SIG && (^child).a == 0 as ^Node {
+				err5(c, child, "module function '", (^child).name, "' must have a body", "", "");
+			}
+			register_func(c, child, mod, modsym);
+		} else {
+			err1(c, child, "unsupported declaration in module body");
+		}
+		i += (1 as u64);
+	}
+}
+
+// Find a method directly on a module (no define-chain following).
+module_find_method_local :: fun (mod: ^Module, name: ^u8) ^Sym {
+	list := (^mod).methods;
+	n := pv_len(list);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(list, i) as ^Sym;
+		if str_eq((^s).name, name) {
+			return s;
+		}
+		i += (1 as u64);
+	}
+	return 0 as ^Sym;
+}
+
+// Find a method, following define aliases to their underlying module.
+module_find_method :: fun (c: ^Ctx, mod: ^Module, name: ^u8) ^Sym {
+	cur := mod;
+	guard : i32 = 0;
+	while cur != 0 as ^Module && (^cur).kind == MK_DEF {
+		cur = (^cur).target;
+		guard += 1;
+		if guard > 64 {
+			return 0 as ^Sym;
+		}
+	}
+	if cur == 0 as ^Module {
+		return 0 as ^Sym;
+	}
+	return module_find_method_local(cur, name);
+}
+
+pub collect_syms :: fun (c: ^Ctx) {
+	order := (^c).init_order;
+	n := uv_len(order);
+	i : u64 = 0;
+	while i < n {
+		fi := uv_get(order, i) as i32;
+		f := file_at(c, fi);
+		top := (^f).top;
+		m := pv_len(top);
+		j : u64 = 0;
+		while j < m {
+			node := pv_get(top, j) as ^Node;
+			collect_node(c, node);
+			j += (1 as u64);
+		}
+		i += (1 as u64);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Constant expression evaluation (enum values)
+// ---------------------------------------------------------------------------
+
+eval_const_int :: fun (c: ^Ctx, n: ^Node, out: ^i64) bool {
+	k := (^n).kind;
+	if k == NodeKind.N_Int {
+		(^out) = parse_int_raw((^n).text) as i64;
+		return true;
+	}
+	if k == NodeKind.N_Bool {
+		if (^n).ival != 0 {
+			(^out) = 1;
+		} else {
+			(^out) = 0;
+		}
+		return true;
+	}
+	if k == NodeKind.N_Cast {
+		return eval_const_int(c, (^n).a, out);
+	}
+	if k == NodeKind.N_Unary {
+		v : i64 = 0;
+		if !eval_const_int(c, (^n).a, @v) {
+			return false;
+		}
+		if (^n).op == T_MINUS {
+			(^out) = -v;
+			return true;
+		}
+		if (^n).op == T_TILDE {
+			(^out) = ~v;
+			return true;
+		}
+		if (^n).op == T_BANG {
+			if v == 0 {
+				(^out) = 1;
+			} else {
+				(^out) = 0;
+			}
+			return true;
+		}
+		return false;
+	}
+	if k != NodeKind.N_Binary {
+		return false;
+	}
+	l : i64 = 0;
+	r : i64 = 0;
+	if !eval_const_int(c, (^n).a, @l) || !eval_const_int(c, (^n).b, @r) {
+		return false;
+	}
+	op := (^n).op;
+	if op == T_PLUS {
+		(^out) = l + r;
+		return true;
+	}
+	if op == T_MINUS {
+		(^out) = l - r;
+		return true;
+	}
+	if op == T_STAR {
+		(^out) = l * r;
+		return true;
+	}
+	if op == T_SLASH {
+		if r == 0 {
+			return false;
+		}
+		(^out) = l / r;
+		return true;
+	}
+	if op == T_PERCENT {
+		if r == 0 {
+			return false;
+		}
+		(^out) = l % r;
+		return true;
+	}
+	if op == T_SHL {
+		if r < 0 || r >= 64 {
+			return false;
+		}
+		(^out) = ((l as u64) << (r as u64)) as i64;
+		return true;
+	}
+	if op == T_SHR {
+		if r < 0 || r >= 64 {
+			return false;
+		}
+		(^out) = l >> (r as u64);
+		return true;
+	}
+	if op == T_AMP {
+		(^out) = l & r;
+		return true;
+	}
+	if op == T_PIPE {
+		(^out) = l | r;
+		return true;
+	}
+	if op == T_CARET {
+		(^out) = l ^ r;
+		return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// Type promotion
+// ---------------------------------------------------------------------------
+
+int_width :: fun (base: i32) i32 {
+	if base == BT_U128 || base == BT_I128 {
+		return 128;
+	}
+	if base == BT_U64 || base == BT_I64 {
+		return 64;
+	}
+	if base == BT_U32 || base == BT_I32 {
+		return 32;
+	}
+	if base == BT_U16 || base == BT_I16 {
+		return 16;
+	}
+	return 8;
+}
+
+// Promotion rule matching the existing compiler: floats win, otherwise the
+// widest integer width wins and signedness wins ties.
+promote_int :: fun (a: i32, b: i32) i32 {
+	if a == BT_F64 || b == BT_F64 {
+		return BT_F64;
+	}
+	if a == BT_F32 || b == BT_F32 {
+		return BT_F32;
+	}
+	w := int_width(a);
+	if int_width(b) > w {
+		w = int_width(b);
+	}
+	sgn := is_signed_base(a) || is_signed_base(b);
+	if w == 128 {
+		if sgn {
+			return BT_I128;
+		}
+		return BT_U128;
+	}
+	if w == 64 {
+		if sgn {
+			return BT_I64;
+		}
+		return BT_U64;
+	}
+	if w == 32 {
+		if sgn {
+			return BT_I32;
+		}
+		return BT_U32;
+	}
+	if w == 16 {
+		if sgn {
+			return BT_I16;
+		}
+		return BT_U16;
+	}
+	if sgn {
+		return BT_I8;
+	}
+	return BT_U8;
+}
+
+// ---------------------------------------------------------------------------
+// Expression analysis
+// ---------------------------------------------------------------------------
+
+is_lvalue_node :: fun (n: ^Node) bool {
+	k := (^n).kind;
+	if k == NodeKind.N_Ident {
+		return true;
+	}
+	if k == NodeKind.N_Subscript {
+		return true;
+	}
+	if k == NodeKind.N_Unary && (^n).op == T_CARET {
+		return true;
+	}
+	if k == NodeKind.N_Member {
+		return is_lvalue_node((^n).a);
+	}
+	return false;
+}
+
+check_assignable :: fun (c: ^Ctx, n: ^Node) {
+	k := (^n).kind;
+	if k == NodeKind.N_Ident {
+		s := node_sym(n);
+		if s == 0 as ^Sym {
+			err1(c, n, "internal error: unresolved identifier");
+		}
+		if (^s).is_const {
+			err5(c, n, "cannot assign to constant '", (^s).name, "'", "", "");
+		}
+		return;
+	}
+	if k == NodeKind.N_Unary && (^n).op == T_CARET {
+		return;
+	}
+	if k == NodeKind.N_Subscript {
+		return;
+	}
+	if k == NodeKind.N_Member {
+		check_assignable(c, (^n).a);
+		return;
+	}
+	err1(c, n, "expression is not assignable (expected an lvalue)");
+}
+
+// Report a type mismatch at a use site, with a dedicated message for enums.
+check_assign_type :: fun (c: ^Ctx, n: ^Node, got: i64, want: i64, what: ^u8) {
+	if got == want {
+		return;
+	}
+	if is_enum_type(c, got) || is_enum_type(c, want) {
+		gs := type_str(c, got);
+		ws := type_str(c, want);
+		err5(c, n, "cannot implicitly convert '", gs, "' to '", ws, "'; use an explicit cast");
+	}
+	gs := type_str(c, got);
+	ws := type_str(c, want);
+	b := buf_new(192);
+	buf_append(@b, what);
+	buf_append(@b, " type mismatch: got '");
+	buf_append(@b, gs);
+	buf_append(@b, "', expected '");
+	buf_append(@b, ws);
+	buf_append(@b, "'");
+	err_at(file_path(c, (^n).file), (^n).line, (^n).col, buf_str(@b));
+}
+
+// Return the base symbolic op for a compound assignment token, or 0.
+// Compound assignment token -> base binary operator token, encoded as
+// character (base + 32) in token order T_PLUS_EQ..T_SHR_EQ.  Space means the
+// operator is unsupported (~=).
+COMPOUND_TABLE :: "12345786 CDEF";
+
+compound_base_op :: fun (kind: i32) i32 {
+	idx := kind - T_PLUS_EQ;
+	if idx < 0 || idx >= 13 {
+		return 0;
+	}
+	ch := COMPOUND_TABLE[idx] as i32;
+	if ch == 32 {
+		return 0;
+	}
+	return ch - 32;
+}
+
+// Validate a binary operation on already-analyzed operand types.  Sets
+// n.ival2 to the operand/promoted type used by code generation and returns
+// the result type.
+binop_type :: fun (c: ^Ctx, n: ^Node, op: i32, lt: i64, rt: i64) i64 {
+	lb := ty_base(lt);
+	lp := ty_ptr(lt);
+	rb := ty_base(rt);
+	rp := ty_ptr(rt);
+	bt := ty_make(BT_BOOL, 0);
+	if op == T_ANDAND || op == T_OROR {
+		if !(lb == BT_BOOL && lp == 0 && rb == BT_BOOL && rp == 0) {
+			err1(c, n, "logical operators require bool operands");
+		}
+		(^n).ival2 = bt;
+		return bt;
+	}
+	if op == T_LT || op == T_LE || op == T_GT || op == T_GE || op == T_EQEQ || op == T_NEQ {
+		if lp > 0 || rp > 0 {
+			if lt != rt {
+				err_ty2(c, n, "cannot compare values of different types ", lt, " and ", rt);
+			}
+			(^n).ival2 = lt;
+			return bt;
+		}
+		if is_enum_type(c, lt) || is_enum_type(c, rt) {
+			if !(is_enum_type(c, lt) && is_enum_type(c, rt)) {
+				err1(c, n, "cannot compare an enum value with a non-enum value; use an explicit cast");
+			}
+			if lb != rb {
+				err_ty2(c, n, "cannot compare values of different enum types ", lt, " and ", rt);
+			}
+			(^n).ival2 = ty_make(BT_I32, 0);
+			return bt;
+		}
+		if lb == BT_BOOL || rb == BT_BOOL {
+			if !(lb == BT_BOOL && rb == BT_BOOL) {
+				err1(c, n, "cannot compare a bool value with a non-bool value");
+			}
+			(^n).ival2 = bt;
+			return bt;
+		}
+		if !is_numeric_base(lb) || !is_numeric_base(rb) {
+			err1(c, n, "comparisons can only be done on scalar types or pointers");
+		}
+		pb := promote_int(lb, rb);
+		(^n).ival2 = ty_make(pb, 0);
+		return bt;
+	}
+	if op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT {
+		if is_enum_type(c, lt) || is_enum_type(c, rt) {
+			err1(c, n, "enum values must be cast to an integer type with 'as' before arithmetic");
+		}
+		if lb == BT_BOOL || rb == BT_BOOL {
+			err1(c, n, "arithmetic operators cannot be used on bool values");
+		}
+		if lp > 0 || rp > 0 {
+			if lp > 0 && rp > 0 {
+				err1(c, n, "cannot perform arithmetic between two pointers");
+			}
+			if op != T_PLUS && op != T_MINUS {
+				err1(c, n, "invalid operator for pointer arithmetic");
+			}
+			if op == T_MINUS && lp == 0 && rp > 0 {
+				err1(c, n, "cannot subtract a pointer from an integer");
+			}
+			otherb := lb;
+			if lp > 0 {
+				otherb = rb;
+			}
+			if !is_int_base(otherb) || otherb == BT_BOOL {
+				err1(c, n, "pointer arithmetic requires an integer operand");
+			}
+			res := lt;
+			if lp == 0 {
+				res = rt;
+			}
+			(^n).ival2 = res;
+			return res;
+		}
+		if !is_numeric_base(lb) || !is_numeric_base(rb) {
+			err1(c, n, "arithmetic operators require numeric operands");
+		}
+		pb := promote_int(lb, rb);
+		if op == T_PERCENT && is_float_base(pb) {
+			err1(c, n, "operator '%' cannot be used with floating-point operands");
+		}
+		(^n).ival2 = ty_make(pb, 0);
+		return ty_make(pb, 0);
+	}
+	// Bitwise and shift operators.
+	if op == T_AMP || op == T_PIPE || op == T_CARET || op == T_SHL || op == T_SHR {
+		if is_enum_type(c, lt) || is_enum_type(c, rt) {
+			err1(c, n, "enum values must be cast to an integer type with 'as' before bit operations");
+		}
+		if lb == BT_BOOL || rb == BT_BOOL {
+			err1(c, n, "bitwise operators cannot be used on bool values");
+		}
+		if lp > 0 || rp > 0 {
+			err1(c, n, "bitwise operators cannot be used on pointers");
+		}
+		if !is_int_base(lb) || !is_int_base(rb) {
+			err1(c, n, "bitwise operators require integer operands");
+		}
+		pb := promote_int(lb, rb);
+		(^n).ival2 = ty_make(pb, 0);
+		return ty_make(pb, 0);
+	}
+	err1(c, n, "unsupported binary operator");
+	return 0 as i64;
+}
+
+// Resolve an identifier used as a value.
+resolve_value_ident :: fun (c: ^Ctx, n: ^Node) i64 {
+	name := (^n).name;
+	loc := scope_find(c, name);
+	if loc != 0 as ^Sym {
+		node_set_sym(n, loc);
+		return (^loc).ty;
+	}
+	top := find_top(c, (^c).file_ctx, name);
+	if top != 0 as ^Sym {
+		if (^top).kind == SymKind.Sym_Global {
+			if (^top).ty == 0 {
+				err5(c, n, "global '", name, "' is used before its type is resolved", "", "");
+			}
+			node_set_sym(n, top);
+			return (^top).ty;
+		}
+		if (^top).kind == SymKind.Sym_Func || (^top).kind == SymKind.Sym_Proto {
+			err5(c, n, "function '", name, "' cannot be used as a value", "", "");
+		}
+		if (^top).kind == SymKind.Sym_Struct || (^top).kind == SymKind.Sym_Enum {
+			err5(c, n, "type '", name, "' cannot be used as a value", "", "");
+		}
+		if sym_is_module(top) {
+			err5(c, n, "module '", name, "' cannot be used as a value", "", "");
+		}
+		err5(c, n, "symbol '", name, "' cannot be used as a value", "", "");
+	}
+	priv := find_private_imported(c, (^c).file_ctx, name);
+	if priv != 0 as ^Sym {
+		err_private(c, n, name, priv);
+	}
+	err5(c, n, "undefined identifier '", name, "'", "", "");
+	return 0 as i64;
+}
+
+deref_sizeof_var :: fun (c: ^Ctx, n: ^Node, t: i64, derefs: i32) i64 {
+	p := ty_ptr(t);
+	if p < derefs {
+		err1(c, n, "cannot dereference non-pointer value in sizeof");
+	}
+	return ty_with_ptr(t, p - derefs);
+}
+
+// Resolve a size candidate (sizeof(Type) or sizeof(variable)) and return the
+// type whose size is requested.
+resolve_sizeof_candidate :: fun (c: ^Ctx, n: ^Node) i64 {
+	name := (^n).name;
+	derefs := (^n).ival as i32;
+	// Local variable first.
+	loc := scope_find(c, name);
+	if loc != 0 as ^Sym {
+		return deref_sizeof_var(c, n, (^loc).ty, derefs);
+	}
+	// Primitive or user type.
+	base := prim_base(name);
+	if base != BT_NONE {
+		if base == BT_VOID {
+			err1(c, n, "cannot take sizeof void");
+		}
+		return ty_make(base, derefs);
+	}
+	ts := find_top(c, (^c).file_ctx, name);
+	if ts != 0 as ^Sym {
+		if (^ts).kind == SymKind.Sym_Struct || (^ts).kind == SymKind.Sym_Enum {
+			return ty_make(ty_base((^ts).ty), derefs);
+		}
+		if (^ts).kind == SymKind.Sym_Global {
+			t := (^ts).ty;
+			if t == 0 {
+				err5(c, n, "global '", name, "' is used before its type is resolved", "", "");
+			}
+			return deref_sizeof_var(c, n, t, derefs);
+		}
+		err5(c, n, "'", name, "' is not a type or variable", "", "");
+	}
+	priv := find_private_imported(c, (^c).file_ctx, name);
+	if priv != 0 as ^Sym {
+		err_private(c, n, name, priv);
+	}
+	err5(c, n, "unknown type or variable '", name, "' in sizeof", "", "");
+	return 0 as i64;
+}
+
+// Resolve a call target to a function symbol.
+resolve_call_target :: fun (c: ^Ctx, call: ^Node) ^Sym {
+	callee := (^call).a;
+	k := (^callee).kind;
+	if k == NodeKind.N_Ident {
+		name := (^callee).name;
+		// Inside a module body, unqualified calls prefer the module's own
+		// functions (recursive / mutually recursive module methods).
+		mod := (^c).module_ctx;
+		if mod != 0 as ^Module {
+			m := module_find_method(c, mod, name);
+			if m != 0 as ^Sym {
+				node_set_sym(callee, m);
+				return m;
+			}
+		}
+		top := find_top(c, (^c).file_ctx, name);
+		if top != 0 as ^Sym {
+			if (^top).kind == SymKind.Sym_Func || (^top).kind == SymKind.Sym_Proto {
+				node_set_sym(callee, top);
+				return top;
+			}
+			err5(c, call, "'", name, "' is not callable", "", "");
+		}
+		priv := find_private_imported(c, (^c).file_ctx, name);
+		if priv != 0 as ^Sym {
+			err_private(c, call, name, priv);
+		}
+		if scope_find(c, name) != 0 as ^Sym {
+			err1(c, call, "function values and function pointers are not supported");
+		}
+		err5(c, call, "undefined function '", name, "'", "", "");
+	}
+	if k == NodeKind.N_Member {
+		base := (^callee).a;
+		if (^base).kind == NodeKind.N_Ident {
+			bname := (^base).name;
+			if scope_find(c, bname) == 0 as ^Sym {
+				ms := find_top(c, (^c).file_ctx, bname);
+				if ms != 0 as ^Sym && sym_is_module(ms) {
+					m := module_find_method(c, (^ms).module, (^callee).name);
+					if m == 0 as ^Sym {
+						err5(c, call, "module '", bname, "' has no function '", (^callee).name, "'");
+					}
+					if (^m).kind == SymKind.Sym_SigFunc {
+						err1(c, call, "cannot call a signature function directly");
+					}
+					node_set_sym(callee, m);
+					return m;
+				}
+				if ms == 0 as ^Sym {
+					priv := find_private_imported(c, (^c).file_ctx, bname);
+					if priv != 0 as ^Sym && sym_is_module(priv) {
+						err_private(c, call, bname, priv);
+					}
+				}
+			}
+			err5(c, call, "call target '", bname, ".", (^callee).name, "' is not a module function");
+		}
+		err1(c, call, "function values and function pointers are not supported");
+	}
+	err1(c, call, "expression is not callable");
+	return 0 as ^Sym;
+}
+
+pub analyze_expr :: fun (c: ^Ctx, n: ^Node, expected: i64) i64 {
+	k := (^n).kind;
+	if k == NodeKind.N_Int {
+		base := BT_I32;
+		eb := ty_base(expected);
+		if expected != 0 && ty_ptr(expected) == 0 {
+			if eb == BT_BOOL || eb == BT_VOID {
+				err1(c, n, "an integer literal cannot be used as bool or void");
+			}
+			if eb >= BT_U8 && eb <= BT_F64 {
+				base = eb;
+			} else if eb >= BT_USER {
+				ti := typeinfo_at(c, eb);
+				if ti != 0 as ^TypeInfo && (^ti).kind == TK_ENUM {
+					err5(c, n, "cannot implicitly convert an integer literal to enum '", (^ti).name, "'; use an explicit cast", "", "");
+				}
+				err5(c, n, "an integer literal cannot be converted to struct '", (^ti).name, "'", "", "");
+			}
+		}
+		t := ty_make(base, 0);
+		(^n).ty = t;
+		return t;
+	}
+	if k == NodeKind.N_Float {
+		base := BT_F32;
+		eb := ty_base(expected);
+		if expected != 0 && ty_ptr(expected) == 0 {
+			if eb == BT_F32 || eb == BT_F64 {
+				base = eb;
+			} else if eb == BT_BOOL || is_int_base(eb) || eb >= BT_USER {
+				err1(c, n, "a floating-point literal cannot be used as this type");
+			}
+		}
+		t := ty_make(base, 0);
+		(^n).ty = t;
+		return t;
+	}
+	if k == NodeKind.N_String {
+		t := ty_make(BT_U8, 1);
+		(^n).ty = t;
+		return t;
+	}
+	if k == NodeKind.N_Bool {
+		t := ty_make(BT_BOOL, 0);
+		(^n).ty = t;
+		return t;
+	}
+	if k == NodeKind.N_Ident {
+		t := resolve_value_ident(c, n);
+		(^n).ty = t;
+		return t;
+	}
+	if k == NodeKind.N_Unary {
+		op := (^n).op;
+		if op == T_AT {
+			t := analyze_expr(c, (^n).a, 0);
+			if !is_lvalue_node((^n).a) {
+				err1(c, n, "cannot take the address of a non-lvalue expression");
+			}
+			res := ty_with_ptr(t, ty_ptr(t) + 1);
+			(^n).ty = res;
+			return res;
+		}
+		if op == T_CARET {
+			t := analyze_expr(c, (^n).a, 0);
+			if ty_ptr(t) < 1 {
+				err_ty(c, n, "cannot dereference non-pointer type ", t);
+			}
+			res := ty_with_ptr(t, ty_ptr(t) - 1);
+			(^n).ty = res;
+			return res;
+		}
+		if op == T_MINUS {
+			t := analyze_expr(c, (^n).a, expected);
+			if ty_ptr(t) > 0 || !is_numeric_base(ty_base(t)) || ty_base(t) == BT_BOOL {
+				err_ty(c, n, "unary '-' cannot be applied to ", t);
+			}
+			(^n).ty = t;
+			return t;
+		}
+		if op == T_TILDE {
+			t := analyze_expr(c, (^n).a, expected);
+			if ty_ptr(t) > 0 || !is_int_base(ty_base(t)) || ty_base(t) == BT_BOOL {
+				err_ty(c, n, "unary '~' requires an integer operand, found ", t);
+			}
+			(^n).ty = t;
+			return t;
+		}
+		if op == T_BANG {
+			t := analyze_expr(c, (^n).a, 0);
+			if ty_ptr(t) == 0 && (is_struct_type(c, t) || ty_base(t) == BT_VOID) {
+				err1(c, n, "unary '!' requires a scalar operand");
+			}
+			res := ty_make(BT_BOOL, 0);
+			(^n).ty = res;
+			return res;
+		}
+		err1(c, n, "unsupported unary operator");
+	}
+	if k == NodeKind.N_Binary {
+		op := (^n).op;
+		expected2 := expected;
+		if op == T_ANDAND || op == T_OROR || op == T_LT || op == T_LE || op == T_GT || op == T_GE || op == T_EQEQ || op == T_NEQ {
+			expected2 = 0;
+		}
+		lt := analyze_expr(c, (^n).a, expected2);
+		rt := analyze_expr(c, (^n).b, expected2);
+		res := binop_type(c, n, op, lt, rt);
+		(^n).ty = res;
+		return res;
+	}
+	if k == NodeKind.N_Call {
+		fn := resolve_call_target(c, n);
+		(^n).sym = fn as ^u8;
+		params := (^fn).params;
+		nparams := pv_len(params);
+		args := (^n).list;
+		nargs := pv_len(args);
+		if nparams != nargs {
+			err5(c, n, "wrong number of arguments in call to '", (^fn).name, "'", "", "");
+		}
+		i : u64 = 0;
+		while i < nargs {
+			arg := pv_get(args, i) as ^Node;
+			ps := pv_get(params, i) as ^Sym;
+			at := analyze_expr(c, arg, (^ps).ty);
+			if at != (^ps).ty {
+				check_assign_type(c, arg, at, (^ps).ty, "argument");
+			}
+			i += (1 as u64);
+		}
+		res := (^fn).ty;
+		(^n).ty = res;
+		return res;
+	}
+	if k == NodeKind.N_Member {
+		base := (^n).a;
+		// Enum member: Enum.Member, unless a local variable shadows the name.
+		if (^base).kind == NodeKind.N_Ident {
+			bname := (^base).name;
+			if scope_find(c, bname) == 0 as ^Sym {
+				top := find_top(c, (^c).file_ctx, bname);
+				if top != 0 as ^Sym && (^top).kind == SymKind.Sym_Enum {
+					ti := typeinfo_at(c, ty_base((^top).ty));
+					members := (^(^ti).def).list;
+					mn := pv_len(members);
+					j : u64 = 0;
+					while j < mn {
+						mem := pv_get(members, j) as ^Node;
+						if str_eq((^mem).name, (^n).name) {
+							(^n).kind = NodeKind.N_EnumConst;
+							(^n).ival = (^mem).ival;
+							(^n).ty = (^top).ty;
+							(^n).sym = top as ^u8;
+							return (^top).ty;
+						}
+						j += (1 as u64);
+					}
+					err5(c, n, "enum '", bname, "' has no member '", (^n).name, "'");
+				}
+				if top != 0 as ^Sym && sym_is_module(top) {
+					err5(c, n, "module '", bname, "' functions can only be called", "", "");
+				}
+				if top == 0 as ^Sym {
+					priv := find_private_imported(c, (^c).file_ctx, bname);
+					if priv != 0 as ^Sym && sym_is_module(priv) {
+						err_private(c, n, bname, priv);
+					}
+				}
+			}
+		}
+		bt := analyze_expr(c, base, 0);
+		if ty_ptr(bt) > 0 {
+			err_ty(c, n, "cannot access a field through pointer ", bt);
+		}
+		if !is_struct_type(c, bt) {
+			err_ty(c, n, "member access on non-struct type ", bt);
+		}
+		ti := typeinfo_at(c, ty_base(bt));
+		fields := (^(^ti).def).list;
+		nf := pv_len(fields);
+		j : u64 = 0;
+		while j < nf {
+			fld := pv_get(fields, j) as ^Node;
+			if str_eq((^fld).name, (^n).name) {
+				t := (^fld).ty;
+				(^n).ty = t;
+				return t;
+			}
+			j += (1 as u64);
+		}
+		err5(c, n, "struct '", (^ti).name, "' has no field '", (^n).name, "'");
+	}
+	if k == NodeKind.N_Subscript {
+		bt := analyze_expr(c, (^n).a, 0);
+		if ty_ptr(bt) < 1 {
+			err_ty(c, n, "cannot subscript non-pointer type ", bt);
+		}
+		it := analyze_expr(c, (^n).b, 0);
+		if ty_ptr(it) != 0 || !is_int_base(ty_base(it)) || ty_base(it) == BT_BOOL {
+			err_ty(c, n, "subscript index must be an integer, found ", it);
+		}
+		res := ty_with_ptr(bt, ty_ptr(bt) - 1);
+		(^n).ty = res;
+		return res;
+	}
+	if k == NodeKind.N_Cast {
+		st := analyze_expr(c, (^n).a, 0);
+		target := resolve_type(c, (^c).file_ctx, (^n).text, (^n).ival as i32, n);
+		sb := ty_base(st);
+		tb := ty_base(target);
+		src_ok := ty_ptr(st) > 0 || sb == BT_BOOL || is_numeric_base(sb) || is_enum_type(c, st);
+		dst_ok := ty_ptr(target) > 0 || tb == BT_BOOL || is_numeric_base(tb) || is_enum_type(c, target);
+		if !src_ok || !dst_ok {
+			err_ty2(c, n, "cannot cast from ", st, " to ", target);
+		}
+		(^n).ty = target;
+		return target;
+	}
+	if k == NodeKind.N_Sizeof {
+		operand_type : i64 = 0;
+		if ((^n).flags & NF_SIZEOF_CAND) != 0 {
+			operand_type = resolve_sizeof_candidate(c, n);
+		} else {
+			operand_type = analyze_expr(c, (^n).a, 0);
+			if ty_base(operand_type) == BT_VOID && ty_ptr(operand_type) == 0 {
+				err1(c, n, "cannot take sizeof void");
+			}
+		}
+		(^n).ival2 = operand_type;
+		res := ty_make(BT_U64, 0);
+		(^n).ty = res;
+		return res;
+	}
+	if k == NodeKind.N_StructLit {
+		name := (^n).name;
+		ts := find_top(c, (^c).file_ctx, name);
+		if ts == 0 as ^Sym {
+			priv := find_private_imported(c, (^c).file_ctx, name);
+			if priv != 0 as ^Sym {
+				err_private(c, n, name, priv);
+			}
+			if prim_base(name) != BT_NONE {
+				err5(c, n, "'", name, "' is not a struct type", "", "");
+			}
+			err5(c, n, "unknown struct '", name, "'", "", "");
+		}
+		if (^ts).kind != SymKind.Sym_Struct {
+			err5(c, n, "'", name, "' is not a struct type", "", "");
+		}
+		st := (^ts).ty;
+		ti := typeinfo_at(c, ty_base(st));
+		fields := (^(^ti).def).list;
+		elems := (^n).list;
+		ne := pv_len(elems);
+		i : u64 = 0;
+		while i < ne {
+			el := pv_get(elems, i) as ^Node;
+			j : u64 = 0;
+			found : ^Node = 0 as ^Node;
+			nf := pv_len(fields);
+			while j < nf {
+				fld := pv_get(fields, j) as ^Node;
+				if str_eq((^fld).name, (^el).name) {
+					found = fld;
+					break;
+				}
+				j += (1 as u64);
+			}
+			if found == 0 as ^Node {
+				err5(c, el, "struct '", (^ti).name, "' has no field '", (^el).name, "'");
+			}
+			// Duplicate field check.
+			k2 : u64 = 0;
+			while k2 < i {
+				prev := pv_get(elems, k2) as ^Node;
+				if str_eq((^prev).name, (^el).name) {
+					err5(c, el, "duplicate field '", (^el).name, "' in struct literal '", (^ti).name, "'");
+				}
+				k2 += (1 as u64);
+			}
+			ft := (^found).ty;
+			vt := analyze_expr(c, (^el).a, ft);
+			if vt != ft {
+				check_assign_type(c, (^el).a, vt, ft, "struct field");
+			}
+			(^el).ty = ft;
+			i += (1 as u64);
+		}
+		(^n).ty = st;
+		(^n).sym = ts as ^u8;
+		return st;
+	}
+	err1(c, n, "unsupported expression");
+	return 0 as i64;
+}
+
+analyze_assign :: fun (c: ^Ctx, n: ^Node) {
+	lhs := (^n).a;
+	rhs := (^n).b;
+	lt := analyze_expr(c, lhs, 0);
+	check_assignable(c, lhs);
+	op := (^n).op;
+	if op == T_EQ {
+		rt := analyze_expr(c, rhs, lt);
+		if rt != lt {
+			check_assign_type(c, rhs, rt, lt, "assignment");
+		}
+		(^n).ty = lt;
+		(^n).ival2 = lt;
+		return;
+	}
+	bop := compound_base_op(op);
+	if bop == 0 {
+		err1(c, n, "unsupported compound assignment operator");
+	}
+	rt := analyze_expr(c, rhs, lt);
+	res := binop_type(c, n, bop, lt, rt);
+	if res != lt {
+		ls := type_str(c, lt);
+		rs := type_str(c, res);
+		err5(c, n, "compound assignment result '", rs, "' does not match target '", ls, "'");
+	}
+	(^n).ty = lt;
+	(^n).ival = bop as i64;
+}
+
+pub analyze_stmt :: fun (c: ^Ctx, n: ^Node) {
+	k := (^n).kind;
+	if k == NodeKind.N_Block {
+		scope_push(c);
+		list := (^n).list;
+		m := pv_len(list);
+		i : u64 = 0;
+		while i < m {
+			child := pv_get(list, i) as ^Node;
+			analyze_stmt(c, child);
+			i += (1 as u64);
+		}
+		scope_pop(c);
+		return;
+	}
+	if k == NodeKind.N_Decl {
+		expected : i64 = 0;
+		has_type := ((^n).flags & NF_HAS_TYPE) != 0;
+		if has_type {
+			expected = resolve_type(c, (^c).file_ctx, (^n).text, (^n).ival as i32, n);
+		}
+		init := analyze_expr(c, (^n).a, expected);
+		final := init;
+		if has_type {
+			if init != expected {
+				check_assign_type(c, (^n).a, init, expected, "declaration");
+			}
+			final = expected;
+		} else {
+			if ty_base(init) == BT_VOID && ty_ptr(init) == 0 {
+				err1(c, n, "cannot infer a variable type from a void expression");
+			}
+			if final == 0 {
+				err1(c, n, "cannot infer a variable type from this expression");
+			}
+		}
+		(^n).ty = final;
+		if scope_find_current(c, (^n).name) != 0 as ^Sym {
+			err5(c, n, "redeclaration of '", (^n).name, "' in the same scope", "", "");
+		}
+		s := sym_new(SymKind.Sym_Local, (^n).name, (^n).file, (^n).line, (^n).col);
+		(^s).ty = final;
+		(^s).is_const = ((^n).flags & NF_CONST) != 0;
+		(^s).cname = local_cname(c, (^n).name);
+		(^s).node = n;
+		node_set_sym(n, s);
+		scope_add(c, s);
+		return;
+	}
+	if k == NodeKind.N_If {
+		ct := analyze_expr(c, (^n).a, 0);
+		if ct != ty_make(BT_BOOL, 0) {
+			err1(c, n, "the if condition must be a bool expression");
+		}
+		scope_push(c);
+		analyze_stmt(c, (^n).b);
+		scope_pop(c);
+		if (^n).c != 0 as ^Node {
+			scope_push(c);
+			analyze_stmt(c, (^n).c);
+			scope_pop(c);
+		}
+		return;
+	}
+	if k == NodeKind.N_While {
+		ct := analyze_expr(c, (^n).a, 0);
+		if ct != ty_make(BT_BOOL, 0) {
+			err1(c, n, "the while condition must be a bool expression");
+		}
+		(^c).loop_depth += 1;
+		scope_push(c);
+		analyze_stmt(c, (^n).b);
+		scope_pop(c);
+		(^c).loop_depth -= 1;
+		return;
+	}
+	if k == NodeKind.N_For {
+		scope_push(c);
+		if (^n).a != 0 as ^Node {
+			init := (^n).a;
+			ik := (^init).kind;
+			if ik == NodeKind.N_Decl {
+				analyze_stmt(c, init);
+			} else if ik == NodeKind.N_Assign {
+				analyze_assign(c, init);
+			} else if ik == NodeKind.N_ExprStmt {
+				analyze_expr(c, (^init).a, 0);
+			} else {
+				err1(c, init, "unsupported for-loop initializer");
+			}
+		}
+		cond : ^Node = (^n).b;
+		if cond != 0 as ^Node {
+			ct := analyze_expr(c, cond, 0);
+			if ct != ty_make(BT_BOOL, 0) {
+				err1(c, cond, "the for-loop condition must be a bool expression");
+			}
+		}
+		step : ^Node = (^n).c;
+		if step != 0 as ^Node {
+			sk := (^step).kind;
+			if sk == NodeKind.N_Assign {
+				analyze_assign(c, step);
+			} else if sk == NodeKind.N_ExprStmt {
+				analyze_expr(c, (^step).a, 0);
+			} else if sk == NodeKind.N_Decl {
+				err1(c, step, "a declaration is not allowed in the for-loop step");
+			} else {
+				err1(c, step, "unsupported for-loop step");
+			}
+		}
+		(^c).loop_depth += 1;
+		scope_push(c);
+		analyze_stmt(c, (^n).d);
+		scope_pop(c);
+		(^c).loop_depth -= 1;
+		scope_pop(c);
+		return;
+	}
+	if k == NodeKind.N_Return {
+		fn := (^c).func_ctx;
+		if fn == 0 as ^Sym {
+			err1(c, n, "return statement outside of a function");
+		}
+		ret := (^fn).ty;
+		is_void := ty_base(ret) == BT_VOID && ty_ptr(ret) == 0;
+		if (^n).a == 0 as ^Node {
+			if !is_void {
+				err5(c, n, "function '", (^fn).name, "' must return a value", "", "");
+			}
+			return;
+		}
+		if is_void {
+			err5(c, n, "void function '", (^fn).name, "' cannot return a value", "", "");
+		}
+		et := analyze_expr(c, (^n).a, ret);
+		if et != ret {
+			check_assign_type(c, (^n).a, et, ret, "return");
+		}
+		return;
+	}
+	if k == NodeKind.N_Break {
+		if (^c).loop_depth <= 0 {
+			err1(c, n, "break used outside of a loop");
+		}
+		return;
+	}
+	if k == NodeKind.N_Continue {
+		if (^c).loop_depth <= 0 {
+			err1(c, n, "continue used outside of a loop");
+		}
+		return;
+	}
+	if k == NodeKind.N_ExprStmt {
+		analyze_expr(c, (^n).a, 0);
+		(^n).ty = (^(^n).a).ty;
+		return;
+	}
+	if k == NodeKind.N_Assign {
+		analyze_assign(c, n);
+		return;
+	}
+	err1(c, n, "unsupported statement");
+}
+
+// ---------------------------------------------------------------------------
+// Declaration resolution (pass 2)
+// ---------------------------------------------------------------------------
+
+resolve_enum :: fun (c: ^Ctx, ti: ^TypeInfo) {
+	def := (^ti).def;
+	members := (^def).list;
+	n := pv_len(members);
+	next : i64 = 0;
+	i : u64 = 0;
+	while i < n {
+		mem := pv_get(members, i) as ^Node;
+		val : i64 = next;
+		if (^mem).a != 0 as ^Node {
+			if !eval_const_int(c, (^mem).a, @val) {
+				err5(c, mem, "value of enum member '", (^mem).name, "' must be an integer constant expression", "", "");
+			}
+		}
+		if val < -2147483648 || val > 2147483647 {
+			err5(c, mem, "value of enum member '", (^mem).name, "' does not fit in i32", "", "");
+		}
+		// Duplicate member name check.
+		j : u64 = 0;
+		while j < i {
+			prev := pv_get(members, j) as ^Node;
+			if str_eq((^prev).name, (^mem).name) {
+				err5(c, mem, "duplicate enum member '", (^mem).name, "' in '", (^ti).name, "'");
+			}
+			j += (1 as u64);
+		}
+		(^mem).ival = val;
+		next = val + 1;
+		i += (1 as u64);
+	}
+}
+
+resolve_struct :: fun (c: ^Ctx, ti: ^TypeInfo) {
+	def := (^ti).def;
+	fields := (^def).list;
+	n := pv_len(fields);
+	i : u64 = 0;
+	while i < n {
+		fld := pv_get(fields, i) as ^Node;
+		ft := resolve_type(c, (^ti).file, (^fld).text, (^fld).ival as i32, fld);
+		(^fld).ty = ft;
+		// Duplicate field name check.
+		j : u64 = 0;
+		while j < i {
+			prev := pv_get(fields, j) as ^Node;
+			if str_eq((^prev).name, (^fld).name) {
+				err5(c, fld, "duplicate field '", (^fld).name, "' in struct '", (^ti).name, "'");
+			}
+			j += (1 as u64);
+		}
+		i += (1 as u64);
+	}
+}
+
+resolve_sig :: fun (c: ^Ctx, s: ^Sym) {
+	if (^s).state == 1 {
+		return;
+	}
+	(^s).state = 1;
+	node := (^s).node;
+	params := (^node).list;
+	n := pv_len(params);
+	i : u64 = 0;
+	while i < n {
+		pn := pv_get(params, i) as ^Node;
+		pt := resolve_type(c, (^s).file, (^pn).text, (^pn).ival as i32, pn);
+		(^pn).ty = pt;
+		// Duplicate parameter name check: scan already-created parameters.
+		existing := 0 as ^Sym;
+		k : u64 = 0;
+		while k < pv_len((^s).params) {
+			ps0 := pv_get((^s).params, k) as ^Sym;
+			if str_eq((^ps0).name, (^pn).name) {
+				existing = ps0;
+				break;
+			}
+			k += (1 as u64);
+		}
+		if existing != 0 as ^Sym {
+			err5(c, pn, "duplicate parameter '", (^pn).name, "' in function '", (^s).name, "'");
+		}
+		ps := sym_new(SymKind.Sym_Local, (^pn).name, (^pn).file, (^pn).line, (^pn).col);
+		(^ps).ty = pt;
+		(^ps).is_const = false;
+		(^ps).cname = local_cname(c, (^pn).name);
+		(^ps).node = pn;
+		node_set_sym(pn, ps);
+		pv_push((^s).params, ps as ^u8);
+		i += (1 as u64);
+	}
+	if (^node).text != 0 as ^u8 {
+		rt := resolve_type(c, (^s).file, (^node).text, (^node).ival as i32, node);
+		(^s).ty = rt;
+	} else {
+		(^s).ty = ty_make(BT_VOID, 0);
+	}
+	(^node).ty = (^s).ty;
+}
+
+// Topological order for struct definitions (by-value dependencies first).
+topo_struct :: fun (c: ^Ctx, base: i32, ti: ^TypeInfo) {
+	if (^ti).state == 2 {
+		return;
+	}
+	if (^ti).state == 1 {
+		err5(c, (^ti).def, "recursive by-value struct '", (^ti).name, "' is not allowed", "", "");
+	}
+	(^ti).state = 1;
+	fields := (^(^ti).def).list;
+	n := pv_len(fields);
+	i : u64 = 0;
+	while i < n {
+		fld := pv_get(fields, i) as ^Node;
+		ft := (^fld).ty;
+		if ty_ptr(ft) == 0 {
+			fb := ty_base(ft);
+			if fb >= BT_USER {
+				dti := typeinfo_at(c, fb);
+				if dti != 0 as ^TypeInfo && (^dti).kind == TK_STRUCT {
+					topo_struct(c, fb, dti);
+				}
+			}
+		}
+		i += (1 as u64);
+	}
+	(^ti).state = 2;
+	uv_push((^c).struct_order, base as u64);
+}
+
+resolve_modules :: fun (c: ^Ctx) {
+	mods := ctx_modules(c);
+	n := pv_len(mods);
+	i : u64 = 0;
+	while i < n {
+		mod := pv_get(mods, i) as ^Module;
+		kind := (^mod).kind;
+		node := (^mod).node;
+		if kind == MK_IMPL || kind == MK_SKEL {
+			ts := find_top(c, (^mod).file, (^mod).sig_name);
+			if ts == 0 as ^Sym {
+				priv := find_private_imported(c, (^mod).file, (^mod).sig_name);
+				if priv != 0 as ^Sym {
+					err_private(c, node, (^mod).sig_name, priv);
+				}
+				err5(c, node, "unknown signature '", (^mod).sig_name, "' for module '", (^mod).name, "'");
+			}
+			if (^ts).kind != SymKind.Sym_Sig {
+				err5(c, node, "'", (^mod).sig_name, "' is not a signature", "", "");
+			}
+			(^mod).sig = (^ts).module;
+		} else if kind == MK_DEF {
+			ts := find_top(c, (^mod).file, (^mod).sig_name);
+			if ts == 0 as ^Sym {
+				priv := find_private_imported(c, (^mod).file, (^mod).sig_name);
+				if priv != 0 as ^Sym {
+					err_private(c, node, (^mod).sig_name, priv);
+				}
+				err5(c, node, "unknown skeleton or implementation '", (^mod).sig_name, "' for definition '", (^mod).name, "'");
+			}
+			if (^ts).kind == SymKind.Sym_Sig {
+				err5(c, node, "cannot define a signature '", (^mod).sig_name, "'", "", "");
+			}
+			if (^ts).kind == SymKind.Sym_Def || (^ts).kind == SymKind.Sym_Impl || (^ts).kind == SymKind.Sym_Skel {
+				(^mod).target = (^ts).module;
+			} else {
+				err5(c, node, "'", (^mod).sig_name, "' is not a skeleton, implementation or definition", "", "");
+			}
+		}
+		i += (1 as u64);
+	}
+}
+
+pub resolve_decls :: fun (c: ^Ctx) {
+	// Struct fields and enum values.
+	types := ctx_types(c);
+	nt := pv_len(types);
+	i : u64 = 0;
+	while i < nt {
+		ti := pv_get(types, i) as ^TypeInfo;
+		if (^ti).kind == TK_STRUCT {
+			resolve_struct(c, ti);
+		} else {
+			resolve_enum(c, ti);
+		}
+		i += (1 as u64);
+	}
+	// Function signatures: top-level functions, prototypes and all module
+	// methods (signature methods included so their types are checked too).
+	funcs := ctx_funcs(c);
+	nf := pv_len(funcs);
+	i = 0;
+	while i < nf {
+		resolve_sig(c, pv_get(funcs, i) as ^Sym);
+		i += (1 as u64);
+	}
+	protos := ctx_protos(c);
+	np := pv_len(protos);
+	i = 0;
+	while i < np {
+		resolve_sig(c, pv_get(protos, i) as ^Sym);
+		i += (1 as u64);
+	}
+	mods := ctx_modules(c);
+	nm := pv_len(mods);
+	i = 0;
+	while i < nm {
+		mod := pv_get(mods, i) as ^Module;
+		methods := (^mod).methods;
+		mm := pv_len(methods);
+		j : u64 = 0;
+		while j < mm {
+			resolve_sig(c, pv_get(methods, j) as ^Sym);
+			j += (1 as u64);
+		}
+		i += (1 as u64);
+	}
+	// Module headers (signature/target references).
+	resolve_modules(c);
+	// Struct emission order.
+	i = 0;
+	while i < nt {
+		ti := pv_get(types, i) as ^TypeInfo;
+		if (^ti).kind == TK_STRUCT {
+			topo_struct(c, BT_USER + (i as i32), ti);
+		}
+		i += (1 as u64);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Globals and function bodies (passes 3 and 4)
+// ---------------------------------------------------------------------------
+
+pub resolve_globals :: fun (c: ^Ctx) {
+	globs := ctx_globals(c);
+	n := pv_len(globs);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(globs, i) as ^Sym;
+		node := (^s).node;
+		(^c).file_ctx = (^s).file;
+		(^c).module_ctx = 0 as ^Module;
+		(^c).func_ctx = 0 as ^Sym;
+		(^c).loop_depth = 0;
+		(^c).scope = 0 as ^Scope;
+		expected : i64 = 0;
+		if ((^node).flags & NF_HAS_TYPE) != 0 {
+			expected = resolve_type(c, (^s).file, (^node).text, (^node).ival as i32, node);
+		}
+		t := analyze_expr(c, (^node).a, expected);
+		final := t;
+		if expected != 0 {
+			if t != expected {
+				check_assign_type(c, (^node).a, t, expected, "global initializer");
+			}
+			final = expected;
+		} else {
+			if ty_base(t) == BT_VOID && ty_ptr(t) == 0 {
+				err1(c, node, "a global initializer cannot have type void");
+			}
+		}
+		(^s).ty = final;
+		(^node).ty = final;
+		i += (1 as u64);
+	}
+}
+
+pub resolve_functions :: fun (c: ^Ctx) {
+	funcs := ctx_funcs(c);
+	n := pv_len(funcs);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(funcs, i) as ^Sym;
+		node := (^s).node;
+		body := (^node).a;
+		if body != 0 as ^Node {
+			(^c).file_ctx = (^s).file;
+			(^c).module_ctx = (^s).module;
+			(^c).func_ctx = s;
+			(^c).loop_depth = 0;
+			scope_push(c);
+			params := (^s).params;
+			np := pv_len(params);
+			j : u64 = 0;
+			while j < np {
+				scope_add(c, pv_get(params, j) as ^Sym);
+				j += (1 as u64);
+			}
+			analyze_stmt(c, body);
+			scope_pop(c);
+			(^c).scope = 0 as ^Scope;
+		}
+		i += (1 as u64);
+	}
+}
+
+resolve_main :: fun (c: ^Ctx) {
+	(^c).main_sym = 0 as ^Sym;
+	ms := find_top(c, (^c).entry, "main");
+	if ms == 0 as ^Sym {
+		return;
+	}
+	if (^ms).kind == SymKind.Sym_Proto {
+		err1(c, (^ms).node, "main is declared as a prototype and has no body");
+	}
+	if (^ms).kind != SymKind.Sym_Func {
+		err5(c, (^ms).node, "'", (^ms).name, "' is not a function", "", "");
+	}
+	params := (^ms).params;
+	np := pv_len(params);
+	if np != 0 && np != 2 {
+		err1(c, (^ms).node, "main must take no parameters or (argc: i32, argv: ^^u8)");
+	}
+	if np == 2 {
+		p0 := pv_get(params, 0) as ^Sym;
+		p1 := pv_get(params, 1) as ^Sym;
+		if (^p0).ty != ty_make(BT_I32, 0) || (^p1).ty != ty_make(BT_U8, 2) {
+			err1(c, (^ms).node, "main parameters must be (argc: i32, argv: ^^u8)");
+		}
+	}
+	ret := (^ms).ty;
+	if ret != ty_make(BT_I32, 0) && ret != ty_make(BT_VOID, 0) {
+		err1(c, (^ms).node, "main must return i32 or void");
+	}
+	(^c).main_sym = ms;
+}
+
+pub analyze :: fun (c: ^Ctx) {
+	dbg(c, "phase: collect symbols");
+	collect_syms(c);
+	dbg(c, "phase: resolve declarations");
+	resolve_decls(c);
+	dbg(c, "phase: resolve globals");
+	resolve_globals(c);
+	dbg(c, "phase: analyze function bodies");
+	resolve_functions(c);
+	dbg(c, "phase: resolve entry point");
+	resolve_main(c);
+	if (^c).main_sym != 0 as ^Sym {
+		dbg(c, "entry point: main found");
+	} else {
+		dbg(c, "entry point: no main (library mode)");
+	}
+}

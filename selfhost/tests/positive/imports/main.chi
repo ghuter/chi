@@ -1,0 +1,16 @@
+import "helper.chi";
+
+puts :: fun (text: ^u8) i32;
+
+main :: fun () i32 {
+	if make(5) != 11 {
+		puts("imports: fail transitive");
+		return 1;
+	}
+	if double(3) != 6 {
+		puts("imports: fail transitive pub");
+		return 1;
+	}
+	puts("imports: ok");
+	return 0;
+}

@@ -1,0 +1,150 @@
+// std.fs: file I/O and path existence through raw C library calls.
+//
+// Paths are NUL-terminated `^u8` strings. `FsFile.data` is a malloc'd,
+// NUL-terminated byte buffer that the caller releases with `mem_free`; it is
+// null when an operation fails. `fs_getenv` returns a borrowed pointer into
+// the process environment and must not be freed.
+
+import "mem.chi";
+import "str.chi";
+
+// Private C library prototypes (POSIX/Linux libc).
+open :: fun (path: ^u8, flags: i32, mode: i32) i32;
+read :: fun (fd: i32, buf: ^u8, count: u64) i64;
+write :: fun (fd: i32, data: ^u8, count: u64) i64;
+close :: fun (fd: i32) i32;
+access :: fun (path: ^u8, mode: i32) i32;
+getenv :: fun (name: ^u8) ^u8;
+
+// Linux open(2) flags, access(2) mode and file creation mode (0644).
+FS_O_RDONLY :: 0;
+FS_O_WRONLY :: 1;
+FS_O_CREAT :: 64;
+FS_O_TRUNC :: 512;
+FS_F_OK :: 0;
+FS_MODE_0644 :: 420;
+
+pub FsFile :: struct {
+	data: ^u8;
+	len: u64;
+}
+
+// Open `path` for reading; returns a file descriptor or -1 on failure.
+pub fs_open_read :: fun (path: ^u8) i32 {
+	return open(path, FS_O_RDONLY, 0);
+}
+
+// Open `path` for writing, creating or truncating it (mode 0644); returns a
+// file descriptor or -1 on failure.
+pub fs_open_write :: fun (path: ^u8) i32 {
+	flags : i32 = FS_O_WRONLY | FS_O_CREAT | FS_O_TRUNC;
+	return open(path, flags, FS_MODE_0644);
+}
+
+// Read from `fd` until end of file, growing the destination as needed. Returns
+// a malloc'd NUL-terminated buffer, or null data on allocation/read failure.
+// A read error frees the partial buffer.
+pub fs_read_fd :: fun (fd: i32) FsFile {
+	cap : u64 = 4096;
+	data := mem_alloc(cap);
+	if data == (0 as ^u8) {
+		return FsFile { data: 0 as ^u8, len: 0 as u64 };
+	}
+	len : u64 = 0;
+	while true {
+		if len + (1 as u64) >= cap {
+			newcap := cap * (2 as u64);
+			grown := mem_realloc(data, newcap);
+			if grown == (0 as ^u8) {
+				mem_free(data);
+				return FsFile { data: 0 as ^u8, len: 0 as u64 };
+			}
+			data = grown;
+			cap = newcap;
+		}
+		n := read(fd, data + len, cap - len - (1 as u64));
+		if n < (0 as i64) {
+			mem_free(data);
+			return FsFile { data: 0 as ^u8, len: 0 as u64 };
+		}
+		if n == (0 as i64) {
+			break;
+		}
+		len += n as u64;
+	}
+	data[len] = 0 as u8;
+	return FsFile { data: data, len: len };
+}
+
+// Write all `len` bytes from `data` to `fd`; false on a short/error write.
+pub fs_write_fd :: fun (fd: i32, data: ^u8, len: u64) bool {
+	if len == (0 as u64) {
+		return true;
+	}
+	if data == (0 as ^u8) {
+		return false;
+	}
+	written : u64 = 0;
+	while written < len {
+		n := write(fd, data + written, len - written);
+		if n <= (0 as i64) {
+			return false;
+		}
+		written += n as u64;
+	}
+	return true;
+}
+
+pub fs_close :: fun (fd: i32) i32 {
+	return close(fd);
+}
+
+// Read a whole file. On open failure returns null data and zero length.
+pub fs_read_file :: fun (path: ^u8) FsFile {
+	if path == (0 as ^u8) {
+		return FsFile { data: 0 as ^u8, len: 0 as u64 };
+	}
+	fd := fs_open_read(path);
+	if fd < 0 {
+		return FsFile { data: 0 as ^u8, len: 0 as u64 };
+	}
+	file := fs_read_fd(fd);
+	fs_close(fd);
+	return file;
+}
+
+// Create or truncate `path` and write `len` bytes. True only when all bytes
+// were written and the file closed successfully.
+pub fs_write_file :: fun (path: ^u8, data: ^u8, len: u64) bool {
+	if path == (0 as ^u8) {
+		return false;
+	}
+	fd := fs_open_write(path);
+	if fd < 0 {
+		return false;
+	}
+	ok := fs_write_fd(fd, data, len);
+	closed := fs_close(fd);
+	if !ok {
+		return false;
+	}
+	return closed == 0;
+}
+
+// True when `path` exists (access(path, F_OK) == 0).
+pub fs_exists :: fun (path: ^u8) bool {
+	if path == (0 as ^u8) {
+		return false;
+	}
+	ok := access(path, FS_F_OK);
+	return ok == 0;
+}
+
+// Value of environment variable `name`, or null when unset. The returned
+// pointer is borrowed; do not free it.
+pub fs_getenv :: fun (name: ^u8) ^u8 {
+	if name == (0 as ^u8) {
+		return 0 as ^u8;
+	}
+	return getenv(name);
+}

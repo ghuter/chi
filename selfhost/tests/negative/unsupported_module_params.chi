@@ -1,0 +1,3 @@
+Printer :: signature { print :: fun () i32; }
+Greeter :: signature (P: Printer) { greet :: fun () i32; }
+main :: fun () i32 { return 0; }

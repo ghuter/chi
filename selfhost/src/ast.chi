@@ -1,0 +1,402 @@
+// ast.chi: shared data structures for the self-hosted Chi compiler.
+//
+// Struct declarations are ordered so every type is defined before it is used
+// in another struct, which keeps the source compileable by the bootstrap
+// compiler as well as by the self-hosted compiler.
+
+import "std/rawvec.chi";
+import "std/map.chi";
+import "std/buf.chi";
+import "util.chi";
+
+// ---------------------------------------------------------------------------
+// Tokens
+// ---------------------------------------------------------------------------
+
+pub T_EOF :: 0;
+pub T_IDENT :: 1;
+pub T_INT :: 2;
+pub T_FLOAT :: 3;
+pub T_STRING :: 4;
+pub T_LPAREN :: 5;
+pub T_RPAREN :: 6;
+pub T_LBRACKET :: 7;
+pub T_RBRACKET :: 8;
+pub T_LBRACE :: 9;
+pub T_RBRACE :: 10;
+pub T_COLON :: 11;
+pub T_COLONCOLON :: 12;
+pub T_COLONEQ :: 13;
+pub T_SEMI :: 14;
+pub T_COMMA :: 15;
+pub T_DOT :: 16;
+pub T_PLUS :: 17;
+pub T_MINUS :: 18;
+pub T_STAR :: 19;
+pub T_SLASH :: 20;
+pub T_PERCENT :: 21;
+pub T_CARET :: 22;
+pub T_AMP :: 23;
+pub T_PIPE :: 24;
+pub T_TILDE :: 25;
+pub T_BANG :: 26;
+pub T_AT :: 27;
+pub T_EQ :: 28;
+pub T_EQEQ :: 29;
+pub T_NEQ :: 30;
+pub T_LT :: 31;
+pub T_LE :: 32;
+pub T_GT :: 33;
+pub T_GE :: 34;
+pub T_ANDAND :: 35;
+pub T_OROR :: 36;
+pub T_SHL :: 37;
+pub T_SHR :: 38;
+pub T_PLUS_EQ :: 39;
+pub T_MINUS_EQ :: 40;
+pub T_STAR_EQ :: 41;
+pub T_SLASH_EQ :: 42;
+pub T_PERCENT_EQ :: 43;
+pub T_AMP_EQ :: 44;
+pub T_PIPE_EQ :: 45;
+pub T_CARET_EQ :: 46;
+pub T_TILDE_EQ :: 47;
+pub T_ANDAND_EQ :: 48;
+pub T_OROR_EQ :: 49;
+pub T_SHL_EQ :: 50;
+pub T_SHR_EQ :: 51;
+pub T_IF :: 52;
+pub T_ELSE :: 53;
+pub T_WHILE :: 54;
+pub T_FOR :: 55;
+pub T_RETURN :: 56;
+pub T_BREAK :: 57;
+pub T_CONTINUE :: 58;
+pub T_FUN :: 59;
+pub T_STRUCT :: 60;
+pub T_ENUM :: 61;
+pub T_IMPORT :: 62;
+pub T_PUB :: 63;
+pub T_AS :: 64;
+pub T_SIZEOF :: 65;
+pub T_TRUE :: 66;
+pub T_FALSE :: 67;
+pub T_IMPL :: 68;
+pub T_SIGNATURE :: 69;
+pub T_SKELETON :: 70;
+pub T_DEFINE :: 71;
+pub T_IN :: 72;
+
+pub Token :: struct {
+	kind: i32;
+	file: i32;
+	line: i32;
+	col: i32;
+	text: ^u8;
+	len: u64;
+}
+
+// ---------------------------------------------------------------------------
+// AST nodes
+// ---------------------------------------------------------------------------
+
+pub NodeKind :: enum {
+	N_Int,
+	N_Float,
+	N_String,
+	N_Bool,
+	N_Ident,
+	N_Unary,
+	N_Binary,
+	N_Assign,
+	N_Call,
+	N_Member,
+	N_Subscript,
+	N_Cast,
+	N_Sizeof,
+	N_StructLit,
+	N_EnumConst,
+	N_Import,
+	N_Decl,
+	N_Block,
+	N_If,
+	N_While,
+	N_For,
+	N_Return,
+	N_Break,
+	N_Continue,
+	N_ExprStmt,
+	N_Struct,
+	N_Enum,
+	N_Func,
+	N_Signature,
+	N_Impl,
+	N_Skeleton,
+	N_Define,
+	N_Field,
+	N_Param,
+	N_EnumMember
+}
+
+// Declaration flags.
+pub NF_HAS_TYPE :: 1;
+pub NF_CONST :: 2;
+
+// Sizeof flags.
+pub NF_SIZEOF_CAND :: 1;
+
+// Module kinds.
+pub MK_SIG :: 1;
+pub MK_IMPL :: 2;
+pub MK_SKEL :: 3;
+pub MK_DEF :: 4;
+
+pub Node :: struct {
+	kind: NodeKind;
+	file: i32;
+	line: i32;
+	col: i32;
+	is_pub: bool;
+	flags: i32;
+	op: i32;
+	ty: i64;
+	ival: i64;
+	ival2: i64;
+	name: ^u8;
+	text: ^u8;
+	a: ^Node;
+	b: ^Node;
+	c: ^Node;
+	d: ^Node;
+	list: ^u8;
+	sym: ^u8;
+}
+
+pub TypeInfo :: struct {
+	kind: i32;
+	name: ^u8;
+	file: i32;
+	cname: ^u8;
+	def: ^Node;
+	state: i32;
+}
+
+pub Module :: struct {
+	name: ^u8;
+	file: i32;
+	kind: i32;
+	sig_name: ^u8;
+	sig: ^Module;
+	target: ^Module;
+	methods: ^u8;
+	node: ^Node;
+}
+
+pub SymKind :: enum {
+	Sym_Func,
+	Sym_Proto,
+	Sym_Global,
+	Sym_Struct,
+	Sym_Enum,
+	Sym_Sig,
+	Sym_Impl,
+	Sym_Skel,
+	Sym_Def,
+	Sym_Local,
+	Sym_SigFunc
+}
+
+pub Sym :: struct {
+	kind: SymKind;
+	name: ^u8;
+	file: i32;
+	is_pub: bool;
+	is_const: bool;
+	ty: i64;
+	cname: ^u8;
+	node: ^Node;
+	params: ^u8;
+	module: ^Module;
+	owner: ^Sym;
+	line: i32;
+	col: i32;
+	state: i32;
+}
+
+pub File :: struct {
+	path: ^u8;
+	data: ^u8;
+	len: u64;
+	toks: ^u8;
+	top: ^u8;
+	imports: ^u8;
+}
+
+pub Scope :: struct {
+	parent: ^Scope;
+	syms: ^u8;
+}
+
+pub Ctx :: struct {
+	files: ^u8;
+	file_map: ^u8;
+	loading: ^u8;
+	include_dirs: ^u8;
+	types: ^u8;
+	syms: ^u8;
+	funcs: ^u8;
+	protos: ^u8;
+	globals: ^u8;
+	modules: ^u8;
+	init_order: ^u8;
+	struct_order: ^u8;
+	entry: i32;
+	next_local: i64;
+	next_file: i32;
+	debug: bool;
+	show_tokens: bool;
+	input_path: ^u8;
+	output_path: ^u8;
+	runtime_path: ^u8;
+	stdin_mode: bool;
+	file_ctx: i32;
+	module_ctx: ^Module;
+	func_ctx: ^Sym;
+	scope: ^Scope;
+	loop_depth: i32;
+	main_sym: ^Sym;
+}
+
+// The active compilation context.  main sets this once before compiling.
+pub g_ctx: ^Ctx = 0 as ^Ctx;
+
+// ---------------------------------------------------------------------------
+// Allocation and lookup helpers
+// ---------------------------------------------------------------------------
+
+pub node_new :: fun (kind: NodeKind, file: i32, line: i32, col: i32) ^Node {
+	n := xcalloc(sizeof(Node)) as ^Node;
+	(^n).kind = kind;
+	(^n).file = file;
+	(^n).line = line;
+	(^n).col = col;
+	return n;
+}
+
+// Linear membership test for a U64Vec of ids.
+pub idlist_has :: fun (v: ^u8, x: u64) bool {
+	n := uv_len(v);
+	i : u64 = 0;
+	while i < n {
+		if uv_get(v, i) == x {
+			return true;
+		}
+		i += (1 as u64);
+	}
+	return false;
+}
+
+pub sym_new :: fun (kind: SymKind, name: ^u8, file: i32, line: i32, col: i32) ^Sym {
+	s := xcalloc(sizeof(Sym)) as ^Sym;
+	(^s).kind = kind;
+	(^s).name = name;
+	(^s).file = file;
+	(^s).line = line;
+	(^s).col = col;
+	(^s).params = pv_new();
+	return s;
+}
+
+pub node_sym :: fun (n: ^Node) ^Sym {
+	return (^n).sym as ^Sym;
+}
+
+pub node_set_sym :: fun (n: ^Node, s: ^Sym) {
+	(^n).sym = s as ^u8;
+}
+
+pub ctx_files :: fun (c: ^Ctx) ^u8 {
+	return (^c).files;
+}
+
+pub ctx_types :: fun (c: ^Ctx) ^u8 {
+	return (^c).types;
+}
+
+pub ctx_syms :: fun (c: ^Ctx) ^u8 {
+	return (^c).syms;
+}
+
+pub ctx_funcs :: fun (c: ^Ctx) ^u8 {
+	return (^c).funcs;
+}
+
+pub ctx_protos :: fun (c: ^Ctx) ^u8 {
+	return (^c).protos;
+}
+
+pub ctx_globals :: fun (c: ^Ctx) ^u8 {
+	return (^c).globals;
+}
+
+pub ctx_modules :: fun (c: ^Ctx) ^u8 {
+	return (^c).modules;
+}
+
+pub ctx_include_dirs :: fun (c: ^Ctx) ^u8 {
+	return (^c).include_dirs;
+}
+
+pub file_at :: fun (c: ^Ctx, idx: i32) ^File {
+	if idx < 0 {
+		return 0 as ^File;
+	}
+	return pv_get(ctx_files(c), idx as u64) as ^File;
+}
+
+pub typeinfo_at :: fun (c: ^Ctx, base: i32) ^TypeInfo {
+	if base < BT_USER {
+		return 0 as ^TypeInfo;
+	}
+	return pv_get(ctx_types(c), (base - BT_USER) as u64) as ^TypeInfo;
+}
+
+pub file_path :: fun (c: ^Ctx, idx: i32) ^u8 {
+	f := file_at(c, idx);
+	if f == (0 as ^File) {
+		return "<unknown>";
+	}
+	return (^f).path;
+}
+
+// Report an error at a node's source location and exit.
+// Concatenate up to five message fragments into a located diagnostic.
+err_join :: fun (c: ^Ctx, n: ^Node, s1: ^u8, s2: ^u8, s3: ^u8, s4: ^u8, s5: ^u8) {
+	b := buf_new(256);
+	buf_append(@b, s1);
+	buf_append(@b, s2);
+	buf_append(@b, s3);
+	buf_append(@b, s4);
+	buf_append(@b, s5);
+	err_at(file_path(c, (^n).file), (^n).line, (^n).col, buf_str(@b));
+}
+
+pub err1 :: fun (c: ^Ctx, n: ^Node, s1: ^u8) {
+	err_join(c, n, s1, "", "", "", "");
+}
+
+pub err3 :: fun (c: ^Ctx, n: ^Node, s1: ^u8, s2: ^u8, s3: ^u8) {
+	err_join(c, n, s1, s2, s3, "", "");
+}
+
+pub err5 :: fun (c: ^Ctx, n: ^Node, s1: ^u8, s2: ^u8, s3: ^u8, s4: ^u8, s5: ^u8) {
+	err_join(c, n, s1, s2, s3, s4, s5);
+}
+
+// Print a phase trace line when --debug is active.
+pub dbg :: fun (c: ^Ctx, msg: ^u8) {
+	if (^c).debug {
+		eprint("[debug] ");
+		eprintln(msg);
+	}
+}

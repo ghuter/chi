@@ -1,10 +1,10 @@
 # Basic standard library
 
 Chi ships a small standard library written in Chi under `std/`. It relies on
-the C library for allocation, raw memory, `strlen` and `write`; those externs
-are private implementation details of each module. Everything else is plain
-Chi using structs, pointers, enums, imports, generic signatures, skeletons
-and monomorphized definitions.
+the C library for allocation, raw memory, `strlen`, `write` and the file
+primitives used by `std/fs.chi`; those externs are private implementation
+details of each module. Everything else is plain Chi using structs, pointers,
+enums, imports, generic signatures, skeletons and monomorphized definitions.
 
 ## Importing
 
@@ -13,7 +13,7 @@ The compiler adds the repository root as a built-in import search directory
 Programs therefore import standard modules directly:
 
 ```chi
-import "std/prelude.chi";       // everything below
+import "std/prelude.chi";       // generic basic library below
 // or
 import "std/io.chi";
 import "std/fmt.chi";
@@ -22,7 +22,9 @@ import "std/vec.chi";
 
 `std/prelude.chi` imports `core`, `mem`, `arena`, `str`, `io`, `fmt`, `math`
 and `vec`;
-all public symbols of those modules become visible to the importer.
+all public symbols of those modules become visible to the importer. The
+non-generic modules `buf`, `rawvec`, `map` and `fs` are not part of the
+prelude and are imported individually.
 
 Public names are flat across the import closure. Standard modules use
 distinct prefixes (`mem_`, `str_`, `io_`, `sb_`, `math_`, traits such as
@@ -278,10 +280,128 @@ Both the value type and the vector are monomorphized: `PointVec` has its own
 `math_abs_i64`, `math_min_i64`, `math_max_i64`, `math_min_u64`,
 `math_max_u64`, `math_abs_f64`, `math_min_f64`, `math_max_f64`.
 
+### `std/buf.chi` — non-generic byte buffer
+
+`ByteBuf` is a concrete, non-generic growable NUL-terminated byte buffer (the
+counterpart of `StrBuf` for code that avoids generics). It owns its storage;
+`buf_str` returns a borrowed view valid until the next modification or
+`buf_free`.
+
+```chi
+pub ByteBuf :: struct { data: ^u8; len: u64; cap: u64; }
+```
+
+| Function | Behaviour |
+| --- | --- |
+| `buf_new(initial_cap: u64) ByteBuf` | Empty buffer with capacity at least `max(initial_cap, 16)`; on allocation failure `data` is null and `cap` is 0 |
+| `buf_free(b: ^ByteBuf)` | Release storage and reset to the empty state |
+| `buf_clear(b: ^ByteBuf)` | Set length to zero and terminate; keep capacity |
+| `buf_len(b: ^ByteBuf) u64` | Current byte length |
+| `buf_str(b: ^ByteBuf) ^u8` | Borrowed NUL-terminated view; never null (`""` when there is no storage) |
+| `buf_reserve(b: ^ByteBuf, extra: u64) bool` | Ensure room for `extra` bytes plus terminator; false on overflow or allocation failure |
+| `buf_push(b: ^ByteBuf, ch: u8) bool` | Append one byte |
+| `buf_append_bytes(b: ^ByteBuf, data: ^u8, count: u64) bool` | Append `count` raw bytes |
+| `buf_append(b: ^ByteBuf, text: ^u8) bool` | Append a NUL-terminated string |
+| `buf_append_i64(b: ^ByteBuf, value: i64) bool` | Append decimal i64 (including the minimum value) |
+| `buf_append_u64(b: ^ByteBuf, value: u64) bool` | Append decimal u64 |
+| `buf_append_i32(b: ^ByteBuf, value: i32) bool` | Append decimal i32 |
+
+`buf_append_bytes` preserves embedded NUL bytes in the storage and in
+`buf_len`, while `buf_str` exposes the contents up to the first NUL. Growth
+reallocates through `std.mem` and preserves the existing bytes.
+
+### `std/rawvec.chi` — non-generic pointer and u64 vectors
+
+Concrete vectors for pointer and `u64` elements, avoiding generic `Vec[^T]`
+(pointer types cannot be generic arguments yet). Both structs are plain values
+with a heap buffer grown by doubling from 8 elements; pushes report allocation
+failure with `false`.
+
+```chi
+pub PtrVec :: struct { data: ^^u8; len: u64; cap: u64; }
+pub U64Vec :: struct { data: ^u64; len: u64; cap: u64; }
+```
+
+| Function | Behaviour |
+| --- | --- |
+| `ptrvec_new() PtrVec` | Empty pointer vector (no allocation) |
+| `ptrvec_free(v: ^PtrVec)` | Release storage and reset |
+| `ptrvec_push(v: ^PtrVec, item: ^u8) bool` | Append a pointer, growing as needed |
+| `ptrvec_get(v: ^PtrVec, index: u64) ^u8` | Element, or null when out of bounds |
+| `ptrvec_len(v: ^PtrVec) u64` | Number of elements |
+| `u64vec_new() U64Vec` | Empty u64 vector (no allocation) |
+| `u64vec_free(v: ^U64Vec)` | Release storage and reset |
+| `u64vec_push(v: ^U64Vec, item: u64) bool` | Append a value, growing as needed |
+| `u64vec_get(v: ^U64Vec, index: u64) u64` | Element, or `0` when out of bounds |
+| `u64vec_len(v: ^U64Vec) u64` | Number of elements |
+
+A missing pointer is unambiguous (`ptrvec_get` returns null), but
+`u64vec_get` cannot distinguish an out-of-bounds index from a stored `0`;
+check `u64vec_len` when `0` is a valid element. Elements remain borrowed;
+`*_free` releases only the vector storage.
+
+### `std/map.chi` — non-generic string to u64 hash map
+
+`StrMap` is an open-addressing hash table using FNV-1a over NUL-terminated
+keys. Lookups borrow the key pointer; `strmap_put` duplicates the key with
+`str_dup` and owns the copy until the entry is cleared or the map is freed.
+The table starts empty, allocates 8 zeroed slots on first insert, and grows by
+doubling at 50% load, rehashing through freshly `mem_zero`-initialized tables.
+
+```chi
+pub StrMapEntry :: struct { key: ^u8; value: u64; used: u8; }
+pub StrMap :: struct { entries: ^StrMapEntry; cap: u64; len: u64; }
+```
+
+| Function | Behaviour |
+| --- | --- |
+| `strmap_new() StrMap` | Empty map (no allocation) |
+| `strmap_free(m: ^StrMap)` | Free duplicated keys and the table; reset the map |
+| `strmap_clear(m: ^StrMap)` | Free duplicated keys, zero entries, keep the table allocation |
+| `strmap_len(m: ^StrMap) u64` | Number of entries |
+| `strmap_get(m: ^StrMap, key: ^u8) i64` | Value for `key`, or `-1` when missing |
+| `strmap_has(m: ^StrMap, key: ^u8) bool` | Whether `key` is present |
+| `strmap_put(m: ^StrMap, key: ^u8, value: u64) bool` | Insert or replace; owns a duplicated key; false on allocation failure |
+
+Values are stored as full `u64` bit patterns, but because `strmap_get` uses
+`-1` for "missing", a stored value with the top bit set comes back as a
+negative `i64` (a stored `u64` maximum looks like `-1`). Use `strmap_has` to
+test presence and cast the result back with `as u64` when needed.
+
+### `std/fs.chi` — file I/O and path helpers
+
+Thin wrappers over the C library (`open`, `read`, `write`, `close`, `access`,
+`getenv`); the private prototypes use POSIX/Linux flags (`O_RDONLY = 0`,
+`O_WRONLY = 1`, `O_CREAT = 64`, `O_TRUNC = 512`) and creation mode `0644`
+(`420`). Paths are NUL-terminated `^u8` strings.
+
+```chi
+pub FsFile :: struct { data: ^u8; len: u64; }
+```
+
+| Function | Behaviour |
+| --- | --- |
+| `fs_open_read(path: ^u8) i32` | Open for reading; descriptor or `-1` |
+| `fs_open_write(path: ^u8) i32` | Open with create/truncate (mode 0644); descriptor or `-1` |
+| `fs_read_fd(fd: i32) FsFile` | Read until EOF, growing a malloc'd buffer; null `data` on error |
+| `fs_write_fd(fd: i32, data: ^u8, len: u64) bool` | Write all bytes, handling short writes; false on error |
+| `fs_close(fd: i32) i32` | Close descriptor |
+| `fs_read_file(path: ^u8) FsFile` | Open, read all, close; null `data` and zero length if open or read fails |
+| `fs_write_file(path: ^u8, data: ^u8, len: u64) bool` | Create or truncate, write all bytes, close |
+| `fs_exists(path: ^u8) bool` | True when `access(path, F_OK) == 0` |
+| `fs_getenv(name: ^u8) ^u8` | Borrowed environment value, or null when unset |
+
+`FsFile.data` is a fresh allocation terminated by a NUL byte at `data[len]`
+(including for an empty file); release it with `mem_free`. On success `data`
+is non-null. `fs_getenv` returns a borrowed pointer into the process
+environment and must not be freed.
+
 ### `std/prelude.chi` — umbrella import
 
 Imports `core`, `mem`, `arena`, `str`, `io`, `fmt`, `math` and `vec`. Use
 `import "std/prelude.chi";` to get the whole basic library in one line.
+The non-generic modules `buf`, `rawvec`, `map` and `fs` are not included;
+import them individually.
 
 ## How it uses generics
 

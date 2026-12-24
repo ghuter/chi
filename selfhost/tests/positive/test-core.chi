@@ -1,0 +1,89 @@
+// Core language: structs, enums, pointers, globals, control flow, casts.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+Color :: enum {
+	Red;
+	Green = 5;
+	Blue;
+}
+
+N :: 10;
+M :: N * 2;
+counter := 0;
+
+bump :: fun (p: ^Point, dx: i32) i32 {
+	p[0].x += dx;
+	counter += 1;
+	return p[0].x;
+}
+
+sum_to :: fun (n: i32) i32 {
+	total := 0;
+	for i := 0; i < n; i += 1 {
+		if i % 2 == 1 {
+			continue;
+		}
+		total += i;
+	}
+	return total;
+}
+
+describe :: fun (c: Color) ^u8 {
+	if c == Color.Red {
+		return "red";
+	}
+	if c == Color.Green {
+		return "green";
+	}
+	return "blue";
+}
+
+main :: fun () i32 {
+	puts("core: start");
+	p := Point { x: 1, y: 2 };
+	if bump(@p, 5) != 6 || counter != 1 || p.y != 2 {
+		puts("core: fail struct/global");
+		return 1;
+	}
+	if M != 20 || sum_to(6) != 6 {
+		puts("core: fail folding/loop");
+		return 1;
+	}
+	c : Color = Color.Blue;
+	if describe(c) != "blue" || (Color.Green as i32) != 5 || (Color.Blue as i32) != 6 {
+		puts("core: fail enum");
+		return 1;
+	}
+	if (sizeof(Point)) as i32 != 8 || (sizeof(Color)) as i32 != 4 {
+		puts("core: fail sizeof");
+		return 1;
+	}
+	v := 7;
+	q := @v;
+	q[0] += 2;
+	^q = ^q + 1;
+	if v != 10 {
+		puts("core: fail pointer");
+		return 1;
+	}
+	n := 0;
+	while true {
+		n += 1;
+		if n >= 4 {
+			break;
+		}
+	}
+	small : u8 : (300) as u8;
+	if n != 4 || small != 44 {
+		puts("core: fail while/cast");
+		return 1;
+	}
+	/* block comments are skipped */
+	puts("core: ok");
+	return 0;
+}

@@ -1,0 +1,50 @@
+// Global initializers run in source order from chi_init().
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+triple :: fun (v: i32) i32 {
+	return v * 3;
+}
+
+N :: 10;
+M :: N * 2;
+BASE :: triple(4);
+ORIGIN :: Point { x: triple(1), y: triple(2) };
+counter := triple(5);
+
+step_log := 0;
+next :: fun (step: i32, value: i32) i32 {
+	step_log = step_log * 10 + step;
+	return value;
+}
+first := next(1, 10);
+second := next(2, 20);
+base :: next(3, 30);
+scaled :: read_base();
+total :: next(4, first + second);
+
+read_base :: fun () i32 {
+	return base * 2;
+}
+
+main :: fun () i32 {
+	if M != 20 || BASE != 12 || ORIGIN.x != 3 || ORIGIN.y != 6 || counter != 15 {
+		puts("globals: fail init");
+		return 1;
+	}
+	if step_log != 1234 || first != 10 || second != 20 || base != 30 || total != 30 || scaled != 60 {
+		puts("globals: fail order");
+		return 1;
+	}
+	counter += 1;
+	if counter != 16 {
+		puts("globals: fail mutable");
+		return 1;
+	}
+	puts("globals: ok");
+	return 0;
+}

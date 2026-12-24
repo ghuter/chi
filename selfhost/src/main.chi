@@ -1,0 +1,362 @@
+// main.chi: CLI driver, module loader and pipeline for the self-hosted Chi
+// compiler.
+//
+// Pipeline: load/lex/parse files (imports resolved relative to the importing
+// file and -I directories) -> analyze -> emit C -> write output only after a
+// successful compile.
+
+import "ast.chi";
+import "util.chi";
+import "lexer.chi";
+import "parser.chi";
+import "analyze.chi";
+import "codegen.chi";
+import "std/fs.chi";
+import "std/str.chi";
+import "std/buf.chi";
+
+usage :: fun () {
+	println("usage: chic-self [options] [input.chi]");
+	println("  -I DIR          add an import search directory (repeatable)");
+	println("  -o FILE         write generated C to FILE (default: stdout)");
+	println("  --runtime PATH  runtime/c0.h header to embed");
+	println("  -d, --debug     trace phases, tokens and AST summary to stderr");
+	println("  --tokens        dump the token stream to stderr");
+	println("  -h, --help      show this help");
+	println("With no input file the program is read from standard input.");
+}
+
+init_ctx :: fun (c: ^Ctx) {
+	(^c) = Ctx {
+		files: pv_new(),
+		file_map: sm_new(),
+		loading: uv_new(),
+		include_dirs: pv_new(),
+		types: pv_new(),
+		syms: pv_new(),
+		funcs: pv_new(),
+		protos: pv_new(),
+		globals: pv_new(),
+		modules: pv_new(),
+		init_order: uv_new(),
+		struct_order: uv_new(),
+		entry: 0,
+		next_local: 1,
+		next_file: 0,
+		debug: false,
+		show_tokens: false,
+		input_path: 0 as ^u8,
+		output_path: 0 as ^u8,
+		runtime_path: 0 as ^u8,
+		stdin_mode: false,
+		file_ctx: -1,
+		module_ctx: 0 as ^Module,
+		func_ctx: 0 as ^Sym,
+		scope: 0 as ^Scope,
+		loop_depth: 0,
+		main_sym: 0 as ^Sym
+	};
+}
+
+loading_contains :: fun (c: ^Ctx, idx: i32) bool {
+	v := (^c).loading;
+	n := uv_len(v);
+	i : u64 = 0;
+	while i < n {
+		if uv_get(v, i) as i32 == idx {
+			return true;
+		}
+		i += (1 as u64);
+	}
+	return false;
+}
+
+report_cycle :: fun (c: ^Ctx, node: ^Node, target: i32) {
+	b := buf_new(256);
+	buf_append(@b, "import cycle detected: ");
+	v := (^c).loading;
+	n := uv_len(v);
+	i : u64 = 0;
+	while i < n {
+		buf_append(@b, file_path(c, uv_get(v, i) as i32));
+		buf_append(@b, " -> ");
+		i += (1 as u64);
+	}
+	buf_append(@b, file_path(c, target));
+	err_at(file_path(c, (^node).file), (^node).line, (^node).col, buf_str(@b));
+}
+
+resolve_import_path :: fun (c: ^Ctx, from_path: ^u8, imp: ^u8) ^u8 {
+	if str_len(imp) == (0 as u64) {
+		return 0 as ^u8;
+	}
+	if imp[0] == (47 as u8) {
+		cand := path_normalize(imp);
+		if fs_exists(cand) {
+			return cand;
+		}
+		return 0 as ^u8;
+	}
+	base := path_dir(from_path);
+	cand := path_normalize(path_join(base, imp));
+	if fs_exists(cand) {
+		return cand;
+	}
+	dirs := ctx_include_dirs(c);
+	n := pv_len(dirs);
+	i : u64 = 0;
+	while i < n {
+		d := pv_get(dirs, i);
+		c2 := path_normalize(path_join(d, imp));
+		if fs_exists(c2) {
+			return c2;
+		}
+		i += (1 as u64);
+	}
+	return 0 as ^u8;
+}
+
+load_data :: fun (c: ^Ctx, key: ^u8, display: ^u8, data: ^u8, len: u64) i32 {
+	existing := sm_get((^c).file_map, key);
+	if existing >= 0 {
+		return existing as i32;
+	}
+	idx := (^c).next_file;
+	(^c).next_file += 1;
+	f := xcalloc(sizeof(File)) as ^File;
+	(^f).path = display;
+	(^f).data = data;
+	(^f).len = len;
+	(^f).toks = pv_new();
+	(^f).top = pv_new();
+	(^f).imports = uv_new();
+	pv_push(ctx_files(c), f as ^u8);
+	sm_put((^c).file_map, key, idx as u64);
+	if (^c).debug {
+		dbg(c, display);
+	}
+	uv_push((^c).loading, idx as u64);
+	lex_file(c, f, idx);
+	if (^c).debug || (^c).show_tokens {
+		dump_tokens(c, f);
+	}
+	parse_file(c, f, idx);
+	if (^c).debug {
+		dump_ast(c, f);
+	}
+	load_imports(c, f);
+	uv_pop((^c).loading);
+	return idx;
+}
+
+load_imports :: fun (c: ^Ctx, f: ^File) {
+	top := (^f).top;
+	n := pv_len(top);
+	i : u64 = 0;
+	while i < n {
+		node := pv_get(top, i) as ^Node;
+		if (^node).kind == NodeKind.N_Import {
+			imp := (^node).name;
+			resolved := resolve_import_path(c, (^f).path, imp);
+			if resolved == 0 as ^u8 {
+				err3(c, node, "import '", imp, "' not found");
+			}
+			existing := sm_get((^c).file_map, resolved);
+			if existing >= 0 {
+				eidx := existing as i32;
+				if loading_contains(c, eidx) {
+					report_cycle(c, node, eidx);
+				}
+				(^node).ival = eidx as i64;
+				uv_push((^f).imports, eidx as u64);
+			} else {
+				rf := fs_read_file(resolved);
+				if rf.data == 0 as ^u8 {
+					err3(c, node, "cannot read imported file '", resolved, "'");
+				}
+				child := load_data(c, resolved, resolved, rf.data, rf.len);
+				(^node).ival = child as i64;
+				uv_push((^f).imports, child as u64);
+			}
+		}
+		i += (1 as u64);
+	}
+}
+
+init_visit :: fun (c: ^Ctx, idx: i32, visited: ^u8, order: ^u8) {
+	if idlist_has(visited, idx as u64) {
+		return;
+	}
+	uv_push(visited, idx as u64);
+	f := file_at(c, idx);
+	imps := (^f).imports;
+	n := uv_len(imps);
+	i : u64 = 0;
+	while i < n {
+		init_visit(c, uv_get(imps, i) as i32, visited, order);
+		i += (1 as u64);
+	}
+	uv_push(order, idx as u64);
+}
+
+compute_init_order :: fun (c: ^Ctx) {
+	visited := uv_new();
+	order := uv_new();
+	(^c).init_order = order;
+	init_visit(c, (^c).entry, visited, order);
+}
+
+resolve_runtime_path :: fun (c: ^Ctx) {
+	if (^c).runtime_path != 0 as ^u8 {
+		if !fs_exists((^c).runtime_path) {
+			die2("runtime header not found: ", (^c).runtime_path);
+		}
+		return;
+	}
+	if fs_exists("runtime/c0.h") {
+		(^c).runtime_path = dup_str("runtime/c0.h");
+		return;
+	}
+	if fs_exists("../runtime/c0.h") {
+		(^c).runtime_path = dup_str("../runtime/c0.h");
+		return;
+	}
+	die("runtime header not found; pass --runtime PATH");
+}
+
+write_output :: fun (c: ^Ctx, out: ^ByteBuf) {
+	if (^c).output_path != 0 as ^u8 {
+		ok := fs_write_file((^c).output_path, (^out).data, (^out).len);
+		if !ok {
+			die2("cannot write output file: ", (^c).output_path);
+		}
+		return;
+	}
+	if !fs_write_fd(1, (^out).data, (^out).len) {
+		die("cannot write generated C to stdout");
+	}
+}
+
+read_entry :: fun (c: ^Ctx) i32 {
+	if (^c).stdin_mode {
+		rf := fs_read_fd(0);
+		if rf.data == 0 as ^u8 {
+			die("cannot read standard input");
+		}
+		return load_data(c, dup_str("<stdin>"), dup_str("<stdin>"), rf.data, rf.len);
+	}
+	if !fs_exists((^c).input_path) {
+		die2("cannot read input file: ", (^c).input_path);
+	}
+	rf := fs_read_file((^c).input_path);
+	if rf.data == 0 as ^u8 {
+		die2("cannot read input file: ", (^c).input_path);
+	}
+	key := path_normalize((^c).input_path);
+	display := dup_str((^c).input_path);
+	return load_data(c, key, display, rf.data, rf.len);
+}
+
+main :: fun (ac: i32, av: ^^u8) i32 {
+	c := xcalloc(sizeof(Ctx)) as ^Ctx;
+	g_ctx = c;
+	init_ctx(c);
+	i : i32 = 1;
+	while i < ac {
+		arg := av[i];
+		if str_eq(arg, "-h") || str_eq(arg, "--help") {
+			usage();
+			return 0;
+		}
+		if str_eq(arg, "-d") || str_eq(arg, "--debug") {
+			(^c).debug = true;
+			i += 1;
+			continue;
+		}
+		if str_eq(arg, "--tokens") {
+			(^c).show_tokens = true;
+			i += 1;
+			continue;
+		}
+		if str_eq(arg, "-I") {
+			i += 1;
+			if i >= ac {
+				die("option -I requires a directory");
+			}
+			pv_push((^c).include_dirs, dup_str(av[i]));
+			i += 1;
+			continue;
+		}
+		if str_eq(arg, "-o") {
+			i += 1;
+			if i >= ac {
+				die("option -o requires a file");
+			}
+			(^c).output_path = dup_str(av[i]);
+			i += 1;
+			continue;
+		}
+		if str_eq(arg, "--runtime") {
+			i += 1;
+			if i >= ac {
+				die("option --runtime requires a path");
+			}
+			(^c).runtime_path = dup_str(av[i]);
+			i += 1;
+			continue;
+		}
+		if str_len(arg) > (1 as u64) && arg[0] == (45 as u8) {
+			die2("unknown option: ", arg);
+		}
+		if (^c).input_path != 0 as ^u8 {
+			die("too many input files");
+		}
+		(^c).input_path = dup_str(arg);
+		i += 1;
+	}
+	// CHI_INCLUDES is a colon-separated list of extra import directories (the
+	// shell driver uses it to mirror the root chic driver's interface).
+	incenv := fs_getenv("CHI_INCLUDES");
+	if incenv != 0 as ^u8 {
+		pos : u64 = 0;
+		while true {
+			start := pos;
+			while incenv[pos] != (0 as u8) && incenv[pos] != (58 as u8) {
+				pos += (1 as u64);
+			}
+			if pos > start {
+				pv_push((^c).include_dirs, dup_bytes(incenv + start, pos - start));
+			}
+			if incenv[pos] == (0 as u8) {
+				break;
+			}
+			pos += (1 as u64);
+		}
+	}
+	resolve_runtime_path(c);
+	if (^c).input_path == 0 as ^u8 {
+		(^c).stdin_mode = true;
+	}
+	if (^c).debug {
+		dbg(c, "phase: load");
+		if (^c).stdin_mode {
+			dbg(c, "input: <stdin>");
+		} else {
+			dbg(c, (^c).input_path);
+		}
+		dbg(c, (^c).runtime_path);
+	}
+	entry := read_entry(c);
+	(^c).entry = entry;
+	compute_init_order(c);
+	if (^c).debug {
+		dbg(c, "imports resolved; init order computed");
+	}
+	analyze(c);
+	out := cg_run(c);
+	write_output(c, out);
+	if (^c).debug {
+		dbg(c, "compile succeeded");
+	}
+	return 0;
+}

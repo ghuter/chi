@@ -1,0 +1,5 @@
+LIMIT :: 4;
+main :: fun () i32 {
+	LIMIT = 5;
+	return LIMIT;
+}

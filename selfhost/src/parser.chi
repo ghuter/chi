@@ -1,0 +1,905 @@
+// parser.chi: recursive-descent parser producing the compiler AST.
+//
+// The parser follows the core Chi grammar: top-level declarations, structs,
+// enums, functions/prototypes, non-generic modules, imports, statements and
+// expressions.  Generic parameters, generic instantiations and module
+// parameters are rejected here with located "unsupported" diagnostics.
+
+import "ast.chi";
+import "util.chi";
+import "std/buf.chi";
+
+Parser :: struct {
+	c: ^Ctx;
+	f: ^File;
+	fi: i32;
+	toks: ^u8;
+	pos: u64;
+	n: u64;
+	allow_lit: bool;
+}
+
+TypeSpec :: struct {
+	name: ^u8;
+	ptr: i32;
+	line: i32;
+	col: i32;
+}
+
+p_cur :: fun (p: ^Parser) ^Token {
+	return pv_get((^p).toks, (^p).pos) as ^Token;
+}
+
+p_kind :: fun (p: ^Parser) i32 {
+	return (^p_cur(p)).kind;
+}
+
+p_kind_at :: fun (p: ^Parser, off: u64) i32 {
+	idx := (^p).pos + off;
+	if idx >= (^p).n {
+		return T_EOF;
+	}
+	t := pv_get((^p).toks, idx) as ^Token;
+	return (^t).kind;
+}
+
+p_adv :: fun (p: ^Parser) ^Token {
+	t := p_cur(p);
+	if (^p).pos + (1 as u64) < (^p).n {
+		(^p).pos += (1 as u64);
+	}
+	return t;
+}
+
+p_accept :: fun (p: ^Parser, kind: i32) bool {
+	if p_kind(p) == kind {
+		p_adv(p);
+		return true;
+	}
+	return false;
+}
+
+perr :: fun (p: ^Parser, msg: ^u8) {
+	tok := p_cur(p);
+	err_at(file_path((^p).c, (^p).fi), (^tok).line, (^tok).col, msg);
+}
+
+perr_at :: fun (p: ^Parser, tok: ^Token, msg: ^u8) {
+	err_at(file_path((^p).c, (^p).fi), (^tok).line, (^tok).col, msg);
+}
+
+perr_expected :: fun (p: ^Parser, what: ^u8) {
+	tok := p_cur(p);
+	b := buf_new(128);
+	buf_append(@b, "expected ");
+	buf_append(@b, what);
+	buf_append(@b, ", found '");
+	buf_append(@b, (^tok).text);
+	buf_append(@b, "'");
+	err_at(file_path((^p).c, (^p).fi), (^tok).line, (^tok).col, buf_str(@b));
+}
+
+p_expect :: fun (p: ^Parser, kind: i32, what: ^u8) ^Token {
+	if p_kind(p) != kind {
+		perr_expected(p, what);
+	}
+	return p_adv(p);
+}
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+parse_type_spec :: fun (p: ^Parser) TypeSpec {
+	ptr : i32 = 0;
+	while p_kind(p) == T_CARET {
+		p_adv(p);
+		ptr += 1;
+	}
+	if p_kind(p) != T_IDENT {
+		perr_expected(p, "type name");
+	}
+	tok := p_adv(p);
+	if p_kind(p) == T_LBRACKET {
+		perr(p, "unsupported: generic type instantiation is not supported");
+	}
+	ts := TypeSpec { name: (^tok).text, ptr: ptr, line: (^tok).line, col: (^tok).col };
+	return ts;
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
+
+// Binary operator precedence by operator-token id (see OP_TABLE); '0' means
+// not a binary operator.  Higher digits bind tighter.
+BIN_PREC_TABLE :: "00000000000099:::453000066777721880000000000000";
+
+bin_prec :: fun (kind: i32) i32 {
+	idx := kind - TOK_OP_BASE;
+	if idx < 0 || idx >= 47 {
+		return 0;
+	}
+	return (BIN_PREC_TABLE[idx] as i32) - 48;
+}
+
+is_assign_op :: fun (kind: i32) bool {
+	return kind == T_EQ || (kind >= T_PLUS_EQ && kind <= T_SHR_EQ);
+}
+
+parse_expr :: fun (p: ^Parser) ^Node {
+	return parse_binary(p, 0);
+}
+
+parse_binary :: fun (p: ^Parser, min_prec: i32) ^Node {
+	left := parse_unary(p);
+	while true {
+		k := p_kind(p);
+		prec := bin_prec(k);
+		if prec == 0 || prec < min_prec {
+			break;
+		}
+		op_tok := p_adv(p);
+		right := parse_binary(p, prec + 1);
+		n := node_new(NodeKind.N_Binary, (^op_tok).file, (^op_tok).line, (^op_tok).col);
+		(^n).op = k;
+		(^n).a = left;
+		(^n).b = right;
+		left = n;
+	}
+	return left;
+}
+
+parse_unary :: fun (p: ^Parser) ^Node {
+	k := p_kind(p);
+	if k == T_MINUS || k == T_TILDE || k == T_BANG || k == T_CARET || k == T_AT {
+		tok := p_adv(p);
+		operand := parse_unary(p);
+		n := node_new(NodeKind.N_Unary, (^tok).file, (^tok).line, (^tok).col);
+		(^n).op = k;
+		(^n).a = operand;
+		return n;
+	}
+	if k == T_SIZEOF {
+		return parse_sizeof(p);
+	}
+	return parse_postfix(p);
+}
+
+parse_primary :: fun (p: ^Parser) ^Node {
+	tok := p_cur(p);
+	k := (^tok).kind;
+	if k == T_INT || k == T_FLOAT {
+		p_adv(p);
+		nk := NodeKind.N_Int;
+		if k == T_FLOAT {
+			nk = NodeKind.N_Float;
+		}
+		n := node_new(nk, (^tok).file, (^tok).line, (^tok).col);
+		(^n).text = (^tok).text;
+		return n;
+	}
+	if k == T_STRING {
+		p_adv(p);
+		n := node_new(NodeKind.N_String, (^tok).file, (^tok).line, (^tok).col);
+		(^n).text = (^tok).text;
+		return n;
+	}
+	if k == T_TRUE || k == T_FALSE {
+		p_adv(p);
+		n := node_new(NodeKind.N_Bool, (^tok).file, (^tok).line, (^tok).col);
+		if k == T_TRUE {
+			(^n).ival = 1;
+		} else {
+			(^n).ival = 0;
+		}
+		return n;
+	}
+	if k == T_IDENT {
+		p_adv(p);
+		n := node_new(NodeKind.N_Ident, (^tok).file, (^tok).line, (^tok).col);
+		(^n).name = (^tok).text;
+		return n;
+	}
+	if k == T_LPAREN {
+		p_adv(p);
+		save := (^p).allow_lit;
+		(^p).allow_lit = true;
+		e := parse_expr(p);
+		(^p).allow_lit = save;
+		p_expect(p, T_RPAREN, "')'");
+		return e;
+	}
+	perr_expected(p, "expression");
+	return 0 as ^Node;
+}
+
+parse_struct_lit :: fun (p: ^Parser, name: ^u8, file: i32, line: i32, col: i32) ^Node {
+	p_expect(p, T_LBRACE, "'{'");
+	list := pv_new();
+	save := (^p).allow_lit;
+	(^p).allow_lit = true;
+	while p_kind(p) != T_RBRACE {
+		if p_kind(p) == T_EOF {
+			perr_expected(p, "'}'");
+		}
+		ftok := p_expect(p, T_IDENT, "field name");
+		p_expect(p, T_COLON, "':'");
+		val := parse_expr(p);
+		fn := node_new(NodeKind.N_Field, (^ftok).file, (^ftok).line, (^ftok).col);
+		(^fn).name = (^ftok).text;
+		(^fn).a = val;
+		pv_push(list, fn as ^u8);
+		if p_accept(p, T_COMMA) {
+			continue;
+		}
+		break;
+	}
+	(^p).allow_lit = save;
+	p_expect(p, T_RBRACE, "'}'");
+	n := node_new(NodeKind.N_StructLit, file, line, col);
+	(^n).name = name;
+	(^n).list = list;
+	return n;
+}
+
+parse_postfix :: fun (p: ^Parser) ^Node {
+	e := parse_primary(p);
+	while true {
+		k := p_kind(p);
+		if k == T_DOT {
+			dot := p_adv(p);
+			mtok := p_expect(p, T_IDENT, "member name");
+			n := node_new(NodeKind.N_Member, (^dot).file, (^dot).line, (^dot).col);
+			(^n).a = e;
+			(^n).name = (^mtok).text;
+			e = n;
+			continue;
+		}
+		if k == T_LPAREN {
+			lp := p_adv(p);
+			args := pv_new();
+			save := (^p).allow_lit;
+			(^p).allow_lit = true;
+			if p_kind(p) != T_RPAREN {
+				while true {
+					arg := parse_expr(p);
+					pv_push(args, arg as ^u8);
+					if p_accept(p, T_COMMA) {
+						if p_kind(p) == T_RPAREN {
+							break;
+						}
+						continue;
+					}
+					break;
+				}
+			}
+			(^p).allow_lit = save;
+			p_expect(p, T_RPAREN, "')'");
+			n := node_new(NodeKind.N_Call, (^lp).file, (^lp).line, (^lp).col);
+			(^n).a = e;
+			(^n).list = args;
+			e = n;
+			continue;
+		}
+		if k == T_LBRACKET {
+			lb := p_adv(p);
+			save := (^p).allow_lit;
+			(^p).allow_lit = true;
+			idx := parse_expr(p);
+			(^p).allow_lit = save;
+			p_expect(p, T_RBRACKET, "']'");
+			n := node_new(NodeKind.N_Subscript, (^lb).file, (^lb).line, (^lb).col);
+			(^n).a = e;
+			(^n).b = idx;
+			e = n;
+			continue;
+		}
+		if k == T_AS {
+			at := p_adv(p);
+			spec := parse_type_spec(p);
+			n := node_new(NodeKind.N_Cast, (^at).file, (^at).line, (^at).col);
+			(^n).a = e;
+			(^n).text = spec.name;
+			(^n).ival = spec.ptr as i64;
+			e = n;
+			continue;
+		}
+		if k == T_LBRACE && (^e).kind == NodeKind.N_Ident && (^p).allow_lit {
+			// Struct literal: the identifier is the struct type name.
+			e = parse_struct_lit(p, (^e).name, (^e).file, (^e).line, (^e).col);
+			continue;
+		}
+		break;
+	}
+	return e;
+}
+
+parse_sizeof :: fun (p: ^Parser) ^Node {
+	sz := p_adv(p);
+	save := (^p).pos;
+	paren := p_accept(p, T_LPAREN);
+	cnt : i64 = 0;
+	while p_kind(p) == T_CARET {
+		p_adv(p);
+		cnt += 1;
+	}
+	if p_kind(p) == T_IDENT {
+		idtok := p_adv(p);
+		nk := p_kind(p);
+		ok := false;
+		if paren {
+			if nk == T_RPAREN {
+				p_adv(p);
+				ok = true;
+			}
+		} else if nk != T_LPAREN && nk != T_DOT && nk != T_LBRACKET && nk != T_LBRACE {
+			ok = true;
+		}
+		if ok {
+			n := node_new(NodeKind.N_Sizeof, (^sz).file, (^sz).line, (^sz).col);
+			(^n).flags = NF_SIZEOF_CAND;
+			(^n).name = (^idtok).text;
+			(^n).ival = cnt;
+			return n;
+		}
+	}
+	(^p).pos = save;
+	operand := parse_unary(p);
+	n := node_new(NodeKind.N_Sizeof, (^sz).file, (^sz).line, (^sz).col);
+	(^n).a = operand;
+	return n;
+}
+
+// ---------------------------------------------------------------------------
+// Statements
+// ---------------------------------------------------------------------------
+
+parse_block :: fun (p: ^Parser) ^Node {
+	lb := p_expect(p, T_LBRACE, "'{'");
+	list := pv_new();
+	while p_kind(p) != T_RBRACE {
+		if p_kind(p) == T_EOF {
+			perr_expected(p, "'}'");
+		}
+		if p_kind(p) == T_SEMI {
+			p_adv(p);
+			continue;
+		}
+		st := parse_stmt(p);
+		pv_push(list, st as ^u8);
+	}
+	p_adv(p);
+	n := node_new(NodeKind.N_Block, (^lb).file, (^lb).line, (^lb).col);
+	(^n).list = list;
+	return n;
+}
+
+parse_simple_stmt :: fun (p: ^Parser, allow_decl: bool) ^Node {
+	if allow_decl && p_kind(p) == T_IDENT {
+		nk := p_kind_at(p, 1 as u64);
+		if nk == T_COLON || nk == T_COLONCOLON || nk == T_COLONEQ {
+			name_tok := p_adv(p);
+			return parse_decl_after_name(p, name_tok, false, false, true);
+		}
+	}
+	e := parse_expr(p);
+	if is_assign_op(p_kind(p)) {
+		op_tok := p_adv(p);
+		rhs := parse_expr(p);
+		n := node_new(NodeKind.N_Assign, (^op_tok).file, (^op_tok).line, (^op_tok).col);
+		(^n).op = (^op_tok).kind;
+		(^n).a = e;
+		(^n).b = rhs;
+		return n;
+	}
+	n := node_new(NodeKind.N_ExprStmt, (^e).file, (^e).line, (^e).col);
+	(^n).a = e;
+	return n;
+}
+
+parse_stmt :: fun (p: ^Parser) ^Node {
+	k := p_kind(p);
+	if k == T_LBRACE {
+		return parse_block(p);
+	}
+	if k == T_IF {
+		return parse_if(p);
+	}
+	if k == T_WHILE {
+		return parse_while(p);
+	}
+	if k == T_FOR {
+		return parse_for(p);
+	}
+	if k == T_RETURN {
+		tok := p_adv(p);
+		n := node_new(NodeKind.N_Return, (^tok).file, (^tok).line, (^tok).col);
+		if p_accept(p, T_SEMI) {
+			(^n).a = 0 as ^Node;
+			return n;
+		}
+		(^n).a = parse_expr(p);
+		p_expect(p, T_SEMI, "';'");
+		return n;
+	}
+	if k == T_BREAK {
+		tok := p_adv(p);
+		p_expect(p, T_SEMI, "';'");
+		n := node_new(NodeKind.N_Break, (^tok).file, (^tok).line, (^tok).col);
+		return n;
+	}
+	if k == T_CONTINUE {
+		tok := p_adv(p);
+		p_expect(p, T_SEMI, "';'");
+		n := node_new(NodeKind.N_Continue, (^tok).file, (^tok).line, (^tok).col);
+		return n;
+	}
+	if k == T_SEMI {
+		tok := p_adv(p);
+		n := node_new(NodeKind.N_Block, (^tok).file, (^tok).line, (^tok).col);
+		(^n).list = pv_new();
+		return n;
+	}
+	n := parse_simple_stmt(p, true);
+	p_expect(p, T_SEMI, "';'");
+	return n;
+}
+
+parse_if :: fun (p: ^Parser) ^Node {
+	iftok := p_adv(p);
+	save := (^p).allow_lit;
+	(^p).allow_lit = false;
+	cond := parse_expr(p);
+	(^p).allow_lit = save;
+	then_stmt := parse_stmt(p);
+	else_stmt : ^Node = 0 as ^Node;
+	if p_accept(p, T_ELSE) {
+		else_stmt = parse_stmt(p);
+	}
+	n := node_new(NodeKind.N_If, (^iftok).file, (^iftok).line, (^iftok).col);
+	(^n).a = cond;
+	(^n).b = then_stmt;
+	(^n).c = else_stmt;
+	return n;
+}
+
+parse_while :: fun (p: ^Parser) ^Node {
+	wtok := p_adv(p);
+	save := (^p).allow_lit;
+	(^p).allow_lit = false;
+	cond := parse_expr(p);
+	(^p).allow_lit = save;
+	body := parse_stmt(p);
+	n := node_new(NodeKind.N_While, (^wtok).file, (^wtok).line, (^wtok).col);
+	(^n).a = cond;
+	(^n).b = body;
+	return n;
+}
+
+parse_for :: fun (p: ^Parser) ^Node {
+	ftok := p_adv(p);
+	init : ^Node = 0 as ^Node;
+	if !p_accept(p, T_SEMI) {
+		init = parse_simple_stmt(p, true);
+		p_expect(p, T_SEMI, "';'");
+	}
+	cond : ^Node = 0 as ^Node;
+	if !p_accept(p, T_SEMI) {
+		save_c := (^p).allow_lit;
+		(^p).allow_lit = true;
+		cond = parse_expr(p);
+		(^p).allow_lit = save_c;
+		p_expect(p, T_SEMI, "';'");
+	}
+	step : ^Node = 0 as ^Node;
+	if p_kind(p) != T_LBRACE {
+		save_s := (^p).allow_lit;
+		(^p).allow_lit = false;
+		step = parse_simple_stmt(p, true);
+		(^p).allow_lit = save_s;
+	}
+	body := parse_stmt(p);
+	n := node_new(NodeKind.N_For, (^ftok).file, (^ftok).line, (^ftok).col);
+	(^n).a = init;
+	(^n).b = cond;
+	(^n).c = step;
+	(^n).d = body;
+	return n;
+}
+
+// ---------------------------------------------------------------------------
+// Top-level declarations
+// ---------------------------------------------------------------------------
+
+parse_import :: fun (p: ^Parser) ^Node {
+	itok := p_expect(p, T_IMPORT, "'import'");
+	stok := p_expect(p, T_STRING, "import path string");
+	p_expect(p, T_SEMI, "';'");
+	n := node_new(NodeKind.N_Import, (^itok).file, (^itok).line, (^itok).col);
+	(^n).name = (^stok).text;
+	return n;
+}
+
+parse_struct :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_STRUCT, "'struct'");
+	p_expect(p, T_LBRACE, "'{'");
+	fields := pv_new();
+	while p_kind(p) != T_RBRACE {
+		if p_kind(p) == T_EOF {
+			perr_expected(p, "'}'");
+		}
+		if p_kind(p) == T_SEMI || p_kind(p) == T_COMMA {
+			p_adv(p);
+			continue;
+		}
+		ftok := p_expect(p, T_IDENT, "field name");
+		p_expect(p, T_COLON, "':'");
+		spec := parse_type_spec(p);
+		fn := node_new(NodeKind.N_Field, (^ftok).file, (^ftok).line, (^ftok).col);
+		(^fn).name = (^ftok).text;
+		(^fn).text = spec.name;
+		(^fn).ival = spec.ptr as i64;
+		pv_push(fields, fn as ^u8);
+		if p_kind(p) == T_SEMI || p_kind(p) == T_COMMA {
+			p_adv(p);
+		} else if p_kind(p) != T_RBRACE {
+			perr_expected(p, "';' or '}' after struct field");
+		}
+	}
+	p_adv(p);
+	n := node_new(NodeKind.N_Struct, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).list = fields;
+	(^n).is_pub = is_pub;
+	return n;
+}
+
+parse_enum :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_ENUM, "'enum'");
+	p_expect(p, T_LBRACE, "'{'");
+	members := pv_new();
+	while p_kind(p) != T_RBRACE {
+		if p_kind(p) == T_EOF {
+			perr_expected(p, "'}'");
+		}
+		if p_kind(p) == T_SEMI || p_kind(p) == T_COMMA {
+			p_adv(p);
+			continue;
+		}
+		mtok := p_expect(p, T_IDENT, "enum member name");
+		mn := node_new(NodeKind.N_EnumMember, (^mtok).file, (^mtok).line, (^mtok).col);
+		(^mn).name = (^mtok).text;
+		if p_accept(p, T_EQ) {
+			(^mn).a = parse_expr(p);
+		}
+		pv_push(members, mn as ^u8);
+		if p_kind(p) == T_SEMI || p_kind(p) == T_COMMA {
+			p_adv(p);
+		} else if p_kind(p) != T_RBRACE {
+			perr_expected(p, "';', ',' or '}' after enum member");
+		}
+	}
+	p_adv(p);
+	n := node_new(NodeKind.N_Enum, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).list = members;
+	(^n).is_pub = is_pub;
+	return n;
+}
+
+parse_params :: fun (p: ^Parser) ^u8 {
+	p_expect(p, T_LPAREN, "'('");
+	list := pv_new();
+	while p_kind(p) != T_RPAREN {
+		if p_kind(p) == T_EOF {
+			perr_expected(p, "')'");
+		}
+		ntok := p_expect(p, T_IDENT, "parameter name");
+		p_expect(p, T_COLON, "':'");
+		spec := parse_type_spec(p);
+		pn := node_new(NodeKind.N_Param, (^ntok).file, (^ntok).line, (^ntok).col);
+		(^pn).name = (^ntok).text;
+		(^pn).text = spec.name;
+		(^pn).ival = spec.ptr as i64;
+		pv_push(list, pn as ^u8);
+		if p_accept(p, T_COMMA) {
+			continue;
+		}
+		break;
+	}
+	p_expect(p, T_RPAREN, "')'");
+	return list;
+}
+
+parse_func :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_FUN, "'fun'");
+	params := parse_params(p);
+	has_ret := false;
+	ret_name : ^u8 = 0 as ^u8;
+	ret_ptr : i32 = 0;
+	if p_kind(p) != T_LBRACE && p_kind(p) != T_SEMI {
+		spec := parse_type_spec(p);
+		has_ret = true;
+		ret_name = spec.name;
+		ret_ptr = spec.ptr;
+	}
+	n := node_new(NodeKind.N_Func, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).list = params;
+	(^n).is_pub = is_pub;
+	if has_ret {
+		(^n).text = ret_name;
+		(^n).ival = ret_ptr as i64;
+	}
+	if p_accept(p, T_SEMI) {
+		(^n).a = 0 as ^Node;
+		return n;
+	}
+	(^n).a = parse_stmt(p);
+	return n;
+}
+
+parse_module_body :: fun (p: ^Parser) ^u8 {
+	p_expect(p, T_LBRACE, "'{'");
+	list := pv_new();
+	while p_kind(p) != T_RBRACE {
+		if p_kind(p) == T_EOF {
+			perr_expected(p, "'}'");
+		}
+		if p_kind(p) == T_SEMI {
+			p_adv(p);
+			continue;
+		}
+		if p_kind(p) == T_PUB {
+			perr(p, "unexpected 'pub' inside module body");
+		}
+		if p_kind(p) == T_IMPORT {
+			perr(p, "import not allowed inside module body");
+		}
+		node := parse_top_decl(p, true);
+		if (^node).kind != NodeKind.N_Func && (^node).kind != NodeKind.N_Struct && (^node).kind != NodeKind.N_Enum {
+			perr_at(p, p_cur(p), "unsupported declaration in module body");
+		}
+		pv_push(list, node as ^u8);
+	}
+	p_adv(p);
+	return list;
+}
+
+parse_signature :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_SIGNATURE, "'signature'");
+	if p_kind(p) == T_LBRACKET {
+		perr(p, "unsupported: generic parameters are not supported");
+	}
+	if p_kind(p) == T_LPAREN {
+		perr(p, "unsupported: module parameters are not supported");
+	}
+	body := parse_module_body(p);
+	n := node_new(NodeKind.N_Signature, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).list = body;
+	(^n).is_pub = is_pub;
+	return n;
+}
+
+parse_impl :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_IMPL, "'impl'");
+	stok := p_expect(p, T_IDENT, "signature name");
+	if p_kind(p) == T_LBRACKET {
+		perr(p, "unsupported: generic instantiation is not supported");
+	}
+	if p_kind(p) == T_LPAREN {
+		perr(p, "unsupported: module parameters are not supported");
+	}
+	body := parse_module_body(p);
+	n := node_new(NodeKind.N_Impl, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).text = (^stok).text;
+	(^n).list = body;
+	(^n).is_pub = is_pub;
+	return n;
+}
+
+parse_skeleton :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_SKELETON, "'skeleton'");
+	stok := p_expect(p, T_IDENT, "signature name");
+	if p_kind(p) == T_LBRACKET {
+		perr(p, "unsupported: generic parameters are not supported");
+	}
+	if p_kind(p) == T_LPAREN {
+		perr(p, "unsupported: module parameters are not supported");
+	}
+	body := parse_module_body(p);
+	n := node_new(NodeKind.N_Skeleton, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).text = (^stok).text;
+	(^n).list = body;
+	(^n).is_pub = is_pub;
+	return n;
+}
+
+parse_define :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool) ^Node {
+	p_expect(p, T_DEFINE, "'define'");
+	stok := p_expect(p, T_IDENT, "skeleton name");
+	if p_kind(p) == T_LBRACKET {
+		perr(p, "unsupported: generic instantiation is not supported");
+	}
+	if p_kind(p) == T_LPAREN {
+		perr(p, "unsupported: module parameters are not supported");
+	}
+	p_expect(p, T_SEMI, "';'");
+	n := node_new(NodeKind.N_Define, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).text = (^stok).text;
+	(^n).is_pub = is_pub;
+	return n;
+}
+
+// Parse a declaration after its name; shared by top-level globals, module
+// members and local declarations.  `is_local` leaves the trailing ';' to the
+// caller (for statements / for-init) and only allows plain declarations.
+parse_decl_after_name :: fun (p: ^Parser, name_tok: ^Token, is_pub: bool, in_module: bool, is_local: bool) ^Node {
+	k := p_kind(p);
+	if k == T_COLONCOLON {
+		p_adv(p);
+		tk := p_kind(p);
+		if !is_local {
+			if tk == T_FUN {
+				return parse_func(p, name_tok, is_pub);
+			}
+			if tk == T_STRUCT {
+				return parse_struct(p, name_tok, is_pub);
+			}
+			if tk == T_ENUM {
+				return parse_enum(p, name_tok, is_pub);
+			}
+			if tk == T_SIGNATURE || tk == T_IMPL || tk == T_SKELETON || tk == T_DEFINE {
+				if in_module {
+					perr(p, "unsupported nested module declaration");
+				}
+				if tk == T_SIGNATURE {
+					return parse_signature(p, name_tok, is_pub);
+				}
+				if tk == T_IMPL {
+					return parse_impl(p, name_tok, is_pub);
+				}
+				if tk == T_SKELETON {
+					return parse_skeleton(p, name_tok, is_pub);
+				}
+				return parse_define(p, name_tok, is_pub);
+			}
+		}
+		if in_module {
+			perr_at(p, name_tok, "unsupported declaration in module body");
+		}
+		n := node_new(NodeKind.N_Decl, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+		(^n).name = (^name_tok).text;
+		(^n).is_pub = is_pub;
+		(^n).flags = NF_CONST;
+		(^n).a = parse_expr(p);
+		if !is_local {
+			p_expect(p, T_SEMI, "';'");
+		}
+		return n;
+	}
+	if in_module {
+		perr_at(p, name_tok, "unsupported declaration in module body");
+	}
+	n := node_new(NodeKind.N_Decl, (^name_tok).file, (^name_tok).line, (^name_tok).col);
+	(^n).name = (^name_tok).text;
+	(^n).is_pub = is_pub;
+	if k == T_COLONEQ {
+		p_adv(p);
+		(^n).flags = 0;
+		(^n).a = parse_expr(p);
+	} else if k == T_COLON {
+		p_adv(p);
+		spec := parse_type_spec(p);
+		(^n).text = spec.name;
+		(^n).ival = spec.ptr as i64;
+		(^n).flags = NF_HAS_TYPE;
+		if p_accept(p, T_EQ) {
+			// mutable
+		} else if p_accept(p, T_COLON) {
+			(^n).flags = NF_HAS_TYPE | NF_CONST;
+		} else {
+			perr_expected(p, "'=' or ':'");
+		}
+		(^n).a = parse_expr(p);
+	} else {
+		perr_expected(p, "'::', ':=' or ':'");
+	}
+	if !is_local {
+		p_expect(p, T_SEMI, "';'");
+	}
+	return n;
+}
+
+parse_top_decl :: fun (p: ^Parser, in_module: bool) ^Node {
+	is_pub := false;
+	if p_accept(p, T_PUB) {
+		if in_module {
+			perr(p, "unexpected 'pub' inside module body");
+		}
+		is_pub = true;
+	}
+	k := p_kind(p);
+	if k == T_IMPORT {
+		if in_module {
+			perr(p, "import not allowed inside module body");
+		}
+		if is_pub {
+			perr(p, "cannot apply 'pub' to import");
+		}
+		return parse_import(p);
+	}
+	if k == T_IDENT {
+		name_tok := p_expect(p, T_IDENT, "declaration name");
+		return parse_decl_after_name(p, name_tok, is_pub, in_module, false);
+	}
+	perr_expected(p, "top-level declaration");
+	return 0 as ^Node;
+}
+
+// ---------------------------------------------------------------------------
+// Public entry points
+// ---------------------------------------------------------------------------
+
+pub parse_file :: fun (c: ^Ctx, f: ^File, fi: i32) {
+	p := xcalloc(sizeof(Parser)) as ^Parser;
+	(^p).c = c;
+	(^p).f = f;
+	(^p).fi = fi;
+	(^p).toks = (^f).toks;
+	(^p).pos = 0;
+	(^p).n = pv_len((^f).toks);
+	(^p).allow_lit = true;
+	(^f).top = pv_new();
+	while p_kind(p) != T_EOF {
+		if p_kind(p) == T_SEMI {
+			p_adv(p);
+			continue;
+		}
+		node := parse_top_decl(p, false);
+		pv_push((^f).top, node as ^u8);
+	}
+}
+
+// NodeKind spellings in declaration order (see NodeKind in ast.chi).
+NODE_KIND_TABLE :: "int float string bool ident unary binary assign call member subscript cast sizeof structlit enumconst import decl block if while for return break continue exprstmt struct enum func signature impl skeleton define field param enummember";
+
+decl_kind_name :: fun (kind: NodeKind) ^u8 {
+	return word_at(NODE_KIND_TABLE, kind as i32);
+}
+
+// Print a compact top-level AST summary to stderr for --debug.
+pub dump_ast :: fun (c: ^Ctx, f: ^File) {
+	b := buf_new(256);
+	top := (^f).top;
+	n := pv_len(top);
+	i : u64 = 0;
+	while i < n {
+		node := pv_get(top, i) as ^Node;
+		buf_clear(@b);
+		buf_append(@b, "[debug] ast ");
+		buf_append(@b, (^f).path);
+		buf_push(@b, 58 as u8);
+		buf_append_i32(@b, (^node).line);
+		buf_push(@b, 58 as u8);
+		buf_append_i32(@b, (^node).col);
+		buf_append(@b, " ");
+		buf_append(@b, decl_kind_name((^node).kind));
+		buf_append(@b, " ");
+		if (^node).name != (0 as ^u8) {
+			buf_append(@b, (^node).name);
+		}
+		if (^node).is_pub {
+			buf_append(@b, " (pub)");
+		}
+		buf_push(@b, 10 as u8);
+		eprint(buf_str(@b));
+		i += (1 as u64);
+	}
+	buf_free(@b);
+}

@@ -1,0 +1,179 @@
+// std.map: non-generic string-keyed hash map with u64 values.
+import "std/prelude.chi";
+import "std/map.chi";
+
+main :: fun () i32 {
+	m := strmap_new();
+	if m.entries != (0 as ^StrMapEntry) || m.cap != (0 as u64) || strmap_len(@m) != (0 as u64) {
+		io_println("strmap_new failed");
+		return 1;
+	}
+	if strmap_get(@m, "a") != (-1 as i64) || strmap_has(@m, "a") {
+		io_println("strmap empty lookup failed");
+		return 1;
+	}
+
+	if !strmap_put(@m, "a", 1 as u64) || !strmap_put(@m, "b", 2 as u64)
+		|| !strmap_put(@m, "c", 3 as u64) {
+		io_println("strmap_put failed");
+		return 1;
+	}
+	if strmap_len(@m) != (3 as u64) || strmap_get(@m, "a") != (1 as i64)
+		|| strmap_get(@m, "b") != (2 as i64) || strmap_get(@m, "c") != (3 as i64)
+		|| !strmap_has(@m, "b") {
+		io_println("strmap basic failed");
+		return 1;
+	}
+	if !strmap_put(@m, "a", 42 as u64) || strmap_len(@m) != (3 as u64)
+		|| strmap_get(@m, "a") != (42 as i64) {
+		io_println("strmap replace failed");
+		return 1;
+	}
+
+	// Keys are duplicated: mutating the caller's buffer must not affect the map.
+	kbuf := mem_alloc(8 as u64);
+	if kbuf == (0 as ^u8) {
+		io_println("map key buffer alloc failed");
+		return 1;
+	}
+	kbuf[0] = 97 as u8;
+	kbuf[1] = 98 as u8;
+	kbuf[2] = 99 as u8;
+	kbuf[3] = 0 as u8;
+	if !strmap_put(@m, kbuf, 11 as u64) {
+		io_println("strmap key dup put failed");
+		return 1;
+	}
+	kbuf[0] = 120 as u8;
+	if !strmap_has(@m, "abc") || strmap_has(@m, "xbc")
+		|| strmap_get(@m, "abc") != (11 as i64) {
+		io_println("strmap key ownership failed");
+		return 1;
+	}
+	mem_free(kbuf);
+	if strmap_len(@m) != (4 as u64) {
+		io_println("strmap dup len failed");
+		return 1;
+	}
+
+	if !strmap_put(@m, "", 99 as u64) || !strmap_has(@m, "")
+		|| strmap_get(@m, "") != (99 as i64) || strmap_len(@m) != (5 as u64) {
+		io_println("strmap empty key failed");
+		return 1;
+	}
+	if !strmap_put(@m, "zero", 0 as u64) {
+		io_println("strmap zero put failed");
+		return 1;
+	}
+	if !strmap_has(@m, "zero") || strmap_get(@m, "zero") != (0 as i64) {
+		io_println("strmap zero failed");
+		return 1;
+	}
+	if strmap_has(@m, "missing") || strmap_get(@m, "missing") != (-1 as i64) {
+		io_println("strmap missing failed");
+		return 1;
+	}
+
+	// Values use the full u64 range; has() distinguishes presence from -1.
+	big2 : u64 = (1 as u64) + (9223372036854775807 as u64);
+	big1 : u64 = 18446744073709551615 as u64;
+	if !strmap_put(@m, "big2", big2) || !strmap_put(@m, "big1", big1) {
+		io_println("strmap u64 put failed");
+		return 1;
+	}
+	if !strmap_has(@m, "big2") || !strmap_has(@m, "big1")
+		|| (strmap_get(@m, "big2") as u64) != big2
+		|| (strmap_get(@m, "big1") as u64) != big1 {
+		io_println("strmap u64 round-trip failed");
+		return 1;
+	}
+	if strmap_len(@m) != (8 as u64) {
+		io_println("strmap len before clear failed");
+		return 1;
+	}
+
+	strmap_clear(@m);
+	if strmap_len(@m) != (0 as u64) || m.cap == (0 as u64)
+		|| strmap_has(@m, "a") || strmap_has(@m, "") || strmap_has(@m, "big1") {
+		io_println("strmap_clear failed");
+		return 1;
+	}
+	cap_kept := m.cap;
+	if !strmap_put(@m, "after", 7 as u64) || strmap_len(@m) != (1 as u64)
+		|| strmap_get(@m, "after") != (7 as i64) || m.cap != cap_kept {
+		io_println("strmap after clear failed");
+		return 1;
+	}
+	strmap_clear(@m);
+	if strmap_len(@m) != (0 as u64) || m.cap != cap_kept
+		|| strmap_get(@m, "after") != (-1 as i64) {
+		io_println("strmap second clear failed");
+		return 1;
+	}
+
+	// Growth: 100 keys force several rehashes and preserve all entries.
+	kb := sb_new(16 as u64);
+	i : u64 = 0;
+	while i < (100 as u64) {
+		sb_clear(@kb);
+		sb_append(@kb, "key");
+		sb_append_u64(@kb, i);
+		value := (i * (3 as u64)) + (1 as u64);
+		if !strmap_put(@m, sb_str(@kb), value) {
+			io_println("strmap growth put failed");
+			sb_free(@kb);
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	if strmap_len(@m) != (100 as u64) || m.cap < (100 as u64) {
+		io_println("strmap growth len/cap failed");
+		sb_free(@kb);
+		return 1;
+	}
+	i = 0;
+	while i < (100 as u64) {
+		sb_clear(@kb);
+		sb_append(@kb, "key");
+		sb_append_u64(@kb, i);
+		want := ((i * (3 as u64)) + (1 as u64)) as i64;
+		if !strmap_has(@m, sb_str(@kb)) || strmap_get(@m, sb_str(@kb)) != want {
+			io_println("strmap growth lookup failed");
+			sb_free(@kb);
+			return 1;
+		}
+		i += (1 as u64);
+	}
+	sb_free(@kb);
+
+	if !strmap_put(@m, "key50", 555555 as u64) || strmap_len(@m) != (100 as u64)
+		|| strmap_get(@m, "key50") != (555555 as i64)
+		|| strmap_get(@m, "key5") != (16 as i64)
+		|| strmap_get(@m, "key10") != (31 as i64) {
+		io_println("strmap growth replace failed");
+		return 1;
+	}
+
+	strmap_free(@m);
+	if m.entries != (0 as ^StrMapEntry) || m.cap != (0 as u64) || m.len != (0 as u64)
+		|| strmap_get(@m, "key0") != (-1 as i64) {
+		io_println("strmap_free failed");
+		return 1;
+	}
+	strmap_free(@m);
+	if !strmap_put(@m, "reuse", 123 as u64) || strmap_get(@m, "reuse") != (123 as i64) {
+		io_println("strmap reuse failed");
+		return 1;
+	}
+	strmap_free(@m);
+
+	empty := strmap_new();
+	strmap_free(@empty);
+	strmap_free(@empty);
+	if strmap_get(@empty, "") != (-1 as i64) || strmap_has(@empty, "") {
+		io_println("strmap empty free failed");
+		return 1;
+	}
+	io_println("map ok");
+	return 0;
+}

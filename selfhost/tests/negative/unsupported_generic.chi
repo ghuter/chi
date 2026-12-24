@@ -1,0 +1,4 @@
+Box :: signature [T] {
+	get :: fun () T;
+}
+main :: fun () i32 { return 0; }

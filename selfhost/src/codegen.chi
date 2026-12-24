@@ -1,0 +1,705 @@
+// codegen.chi: C code generation for the self-hosted Chi compiler.
+//
+// The generated translation unit embeds runtime/c0.h, emits all struct/enum
+// type definitions (structs topologically ordered), C prototypes, mangled
+// Chi function declarations, zero-initialized globals plus a chi_init()
+// runtime initializer, the function bodies, and a real C main wrapper.
+
+import "ast.chi";
+import "util.chi";
+import "std/buf.chi";
+import "std/fs.chi";
+import "std/str.chi";
+import "std/map.chi";
+
+pub g_out : ^ByteBuf = 0 as ^ByteBuf;
+pub g_indent : i32 = 0;
+
+oemit :: fun (s: ^u8) {
+	buf_append(g_out, s);
+}
+
+oemit_ch :: fun (ch: u8) {
+	buf_push(g_out, ch);
+}
+
+oemit_nl :: fun () {
+	buf_push(g_out, 10 as u8);
+}
+
+oemit_indent :: fun () {
+	i : i32 = 0;
+	while i < g_indent {
+		buf_push(g_out, 9 as u8);
+		i += 1;
+	}
+}
+
+emit_ctype :: fun (ty: i64) {
+	base := ty_base(ty);
+	ptr := ty_ptr(ty);
+	if base > 0 && base <= BT_F64 {
+		oemit(prim_cname(base));
+	} else if base >= BT_USER {
+		ti := typeinfo_at(g_ctx, base);
+		if ti == 0 as ^TypeInfo {
+			oemit("void");
+		} else {
+			oemit((^ti).cname);
+		}
+	} else {
+		oemit("void");
+	}
+	i : i32 = 0;
+	while i < ptr {
+		oemit("*");
+		i += 1;
+	}
+}
+
+emit_string_contents :: fun (raw: ^u8) {
+	n := str_len(raw);
+	i : u64 = 0;
+	while i < n {
+		ch := raw[i];
+		if ch == (10 as u8) {
+			buf_push(g_out, 92 as u8);
+			buf_push(g_out, 110 as u8);
+		} else if ch == (13 as u8) {
+			// Drop carriage returns inside string literals.
+		} else {
+			buf_push(g_out, ch);
+		}
+		i += (1 as u64);
+	}
+}
+
+emit_string :: fun (raw: ^u8) {
+	oemit("((u8*)");
+	oemit_ch(34 as u8);
+	emit_string_contents(raw);
+	oemit_ch(34 as u8);
+	oemit(")");
+}
+
+// Runtime helper name prefixes in operator-token order (see OP_TABLE).
+HELPER_TABLE :: "? ? ? ? ? ? ? ? ? ? ? ? add sub mul ? rem xor and or ? ? ? ? eq neq lt lteq gt gteq ? ? shl shr ? ? ? ? ? ? ? ? ? ? ? ? ?";
+
+helper_prefix :: fun (op: i32, base: i32) ^u8 {
+	if op == T_SLASH {
+		if is_float_base(base) {
+			return "div";
+		}
+		return "quo";
+	}
+	return word_at(HELPER_TABLE, op - TOK_OP_BASE);
+}
+
+emit_binop_expr :: fun (op: i32, optype: i64, left: ^Node, right: ^Node) {
+	ob := ty_base(optype);
+	optr := ty_ptr(optype);
+	if optr > 0 || ob == BT_BOOL {
+		oemit("(");
+		emit_expr(left);
+		oemit(" ");
+		oemit(op_word(op));
+		oemit(" ");
+		emit_expr(right);
+		oemit(")");
+		return;
+	}
+	oemit(helper_prefix(op, ob));
+	oemit(prim_cname(ob));
+	oemit("(");
+	emit_expr(left);
+	oemit(", ");
+	emit_expr(right);
+	oemit(")");
+}
+
+emit_expr :: fun (n: ^Node) {
+	k := (^n).kind;
+	if k == NodeKind.N_Int {
+		oemit((^n).text);
+		return;
+	}
+	if k == NodeKind.N_Float {
+		oemit((^n).text);
+		return;
+	}
+	if k == NodeKind.N_String {
+		emit_string((^n).text);
+		return;
+	}
+	if k == NodeKind.N_Bool {
+		if (^n).ival != 0 {
+			oemit("1");
+		} else {
+			oemit("0");
+		}
+		return;
+	}
+	if k == NodeKind.N_Ident {
+		s := node_sym(n);
+		if s == 0 as ^Sym {
+			die("internal codegen error: unresolved identifier");
+		}
+		oemit((^s).cname);
+		return;
+	}
+	if k == NodeKind.N_EnumConst {
+		oemit("((");
+		emit_ctype((^n).ty);
+		oemit(")");
+		buf_append_i64(g_out, (^n).ival);
+		oemit(")");
+		return;
+	}
+	if k == NodeKind.N_Unary {
+		op := (^n).op;
+		if op == T_AT {
+			oemit("&(");
+			emit_expr((^n).a);
+			oemit(")");
+			return;
+		}
+		if op == T_CARET {
+			oemit("(*(");
+			oemit("(");
+			emit_ctype((^(^n).a).ty);
+			oemit(")(");
+			emit_expr((^n).a);
+			oemit(")))");
+			return;
+		}
+		if op == T_MINUS || op == T_TILDE || op == T_BANG {
+			oemit("(");
+			oemit(op_word(op));
+			oemit("(");
+			emit_expr((^n).a);
+			oemit("))");
+			return;
+		}
+		die("internal codegen error: unsupported unary operator");
+	}
+	if k == NodeKind.N_Binary {
+		op := (^n).op;
+		optype := (^n).ival2;
+		if op == T_ANDAND || op == T_OROR {
+			oemit("(");
+			emit_expr((^n).a);
+			oemit(" ");
+			oemit(op_word(op));
+			oemit(" ");
+			emit_expr((^n).b);
+			oemit(")");
+			return;
+		}
+		emit_binop_expr(op, optype, (^n).a, (^n).b);
+		return;
+	}
+	if k == NodeKind.N_Assign {
+		lhs := (^n).a;
+		rhs := (^n).b;
+		if (^n).op == T_EQ {
+			emit_expr(lhs);
+			oemit(" = ");
+			emit_expr(rhs);
+			return;
+		}
+		bop := (^n).ival as i32;
+		optype := (^n).ival2;
+		emit_expr(lhs);
+		oemit(" = ");
+		emit_binop_expr(bop, optype, lhs, rhs);
+		return;
+	}
+	if k == NodeKind.N_Call {
+		fn := node_sym(n);
+		if fn == 0 as ^Sym {
+			die("internal codegen error: unresolved call");
+		}
+		oemit((^fn).cname);
+		oemit("(");
+		args := (^n).list;
+		na := pv_len(args);
+		i : u64 = 0;
+		while i < na {
+			if i > (0 as u64) {
+				oemit(", ");
+			}
+			emit_expr(pv_get(args, i) as ^Node);
+			i += (1 as u64);
+		}
+		oemit(")");
+		return;
+	}
+	if k == NodeKind.N_Member {
+		oemit("(");
+		emit_expr((^n).a);
+		oemit(").");
+		oemit((^n).name);
+		return;
+	}
+	if k == NodeKind.N_Subscript {
+		oemit("((");
+		emit_ctype((^(^n).a).ty);
+		oemit(")(");
+		emit_expr((^n).a);
+		oemit("))[");
+		emit_expr((^n).b);
+		oemit("]");
+		return;
+	}
+	if k == NodeKind.N_Cast {
+		oemit("((");
+		emit_ctype((^n).ty);
+		oemit(")(");
+		if ty_base((^n).ty) == BT_U64 && ty_ptr((^n).ty) == 0 && (^(^n).a).kind == NodeKind.N_Int {
+			oemit((^(^n).a).text);
+			oemit("ULL");
+		} else {
+			emit_expr((^n).a);
+		}
+		oemit("))");
+		return;
+	}
+	if k == NodeKind.N_Sizeof {
+		oemit("((u64)sizeof(");
+		emit_ctype((^n).ival2);
+		oemit("))");
+		return;
+	}
+	if k == NodeKind.N_StructLit {
+		oemit("(");
+		emit_ctype((^n).ty);
+		oemit("){");
+		fields := (^n).list;
+		nf := pv_len(fields);
+		if nf == 0 {
+			oemit("0");
+		}
+		i : u64 = 0;
+		while i < nf {
+			fld := pv_get(fields, i) as ^Node;
+			if i > (0 as u64) {
+				oemit(", ");
+			}
+			oemit(".");
+			oemit((^fld).name);
+			oemit(" = ");
+			emit_expr((^fld).a);
+			i += (1 as u64);
+		}
+		oemit("}");
+		return;
+	}
+	die("internal codegen error: unsupported expression kind");
+}
+
+emit_local_decl_bare :: fun (n: ^Node) {
+	emit_ctype((^n).ty);
+	oemit(" ");
+	s := node_sym(n);
+	if s == 0 as ^Sym {
+		die("internal codegen error: unresolved local");
+	}
+	oemit((^s).cname);
+	oemit(" = ");
+	emit_expr((^n).a);
+}
+
+emit_stmt :: fun (n: ^Node) {
+	k := (^n).kind;
+	if k == NodeKind.N_Block {
+		oemit_indent();
+		oemit("{\n");
+		g_indent += 1;
+		list := (^n).list;
+		m := pv_len(list);
+		i : u64 = 0;
+		while i < m {
+			emit_stmt(pv_get(list, i) as ^Node);
+			i += (1 as u64);
+		}
+		g_indent -= 1;
+		oemit_indent();
+		oemit("}\n");
+		return;
+	}
+	if k == NodeKind.N_Decl {
+		oemit_indent();
+		emit_local_decl_bare(n);
+		oemit(";\n");
+		return;
+	}
+	if k == NodeKind.N_ExprStmt {
+		oemit_indent();
+		emit_expr((^n).a);
+		oemit(";\n");
+		return;
+	}
+	if k == NodeKind.N_Assign {
+		oemit_indent();
+		emit_expr(n);
+		oemit(";\n");
+		return;
+	}
+	if k == NodeKind.N_Return {
+		oemit_indent();
+		if (^n).a == 0 as ^Node {
+			oemit("return;\n");
+		} else {
+			oemit("return ");
+			emit_expr((^n).a);
+			oemit(";\n");
+		}
+		return;
+	}
+	if k == NodeKind.N_If {
+		oemit_indent();
+		oemit("if (");
+		emit_expr((^n).a);
+		oemit(") {\n");
+		g_indent += 1;
+		emit_stmt((^n).b);
+		g_indent -= 1;
+		oemit_indent();
+		oemit("}");
+		if (^n).c != 0 as ^Node {
+			oemit(" else {\n");
+			g_indent += 1;
+			emit_stmt((^n).c);
+			g_indent -= 1;
+			oemit_indent();
+			oemit("}");
+		}
+		oemit_nl();
+		return;
+	}
+	if k == NodeKind.N_While {
+		oemit_indent();
+		oemit("while (");
+		emit_expr((^n).a);
+		oemit(") {\n");
+		g_indent += 1;
+		emit_stmt((^n).b);
+		g_indent -= 1;
+		oemit_indent();
+		oemit("}\n");
+		return;
+	}
+	if k == NodeKind.N_For {
+		oemit_indent();
+		oemit("for (");
+		init := (^n).a;
+		if init != 0 as ^Node {
+			ik := (^init).kind;
+			if ik == NodeKind.N_Decl {
+				emit_local_decl_bare(init);
+			} else if ik == NodeKind.N_Assign {
+				emit_expr(init);
+			} else if ik == NodeKind.N_ExprStmt {
+				emit_expr((^init).a);
+			}
+		}
+		oemit("; ");
+		cond := (^n).b;
+		if cond != 0 as ^Node {
+			emit_expr(cond);
+		}
+		oemit("; ");
+		step := (^n).c;
+		if step != 0 as ^Node {
+			sk := (^step).kind;
+			if sk == NodeKind.N_Assign {
+				emit_expr(step);
+			} else if sk == NodeKind.N_ExprStmt {
+				emit_expr((^step).a);
+			} else if sk == NodeKind.N_Decl {
+				die("internal codegen error: declaration in for-loop step");
+			}
+		}
+		oemit(") {\n");
+		g_indent += 1;
+		emit_stmt((^n).d);
+		g_indent -= 1;
+		oemit_indent();
+		oemit("}\n");
+		return;
+	}
+	if k == NodeKind.N_Break {
+		oemit_indent();
+		oemit("break;\n");
+		return;
+	}
+	if k == NodeKind.N_Continue {
+		oemit_indent();
+		oemit("continue;\n");
+		return;
+	}
+	die("internal codegen error: unsupported statement kind");
+}
+
+emit_params_types :: fun (s: ^Sym) {
+	params := (^s).params;
+	n := pv_len(params);
+	if n == 0 {
+		oemit("void");
+		return;
+	}
+	i : u64 = 0;
+	while i < n {
+		if i > (0 as u64) {
+			oemit(", ");
+		}
+		ps := pv_get(params, i) as ^Sym;
+		emit_ctype((^ps).ty);
+		i += (1 as u64);
+	}
+}
+
+emit_params_defs :: fun (s: ^Sym) {
+	params := (^s).params;
+	n := pv_len(params);
+	if n == 0 {
+		oemit("void");
+		return;
+	}
+	i : u64 = 0;
+	while i < n {
+		if i > (0 as u64) {
+			oemit(", ");
+		}
+		ps := pv_get(params, i) as ^Sym;
+		emit_ctype((^ps).ty);
+		oemit(" ");
+		oemit((^ps).cname);
+		i += (1 as u64);
+	}
+}
+
+emit_forward_decls :: fun (c: ^Ctx) {
+	funcs := ctx_funcs(c);
+	n := pv_len(funcs);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(funcs, i) as ^Sym;
+		oemit("static ");
+		emit_ctype((^s).ty);
+		oemit(" ");
+		oemit((^s).cname);
+		oemit("(");
+		emit_params_types(s);
+		oemit(");\n");
+		i += (1 as u64);
+	}
+}
+
+emit_c_prototypes :: fun (c: ^Ctx) {
+	seen := sm_new();
+	protos := ctx_protos(c);
+	n := pv_len(protos);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(protos, i) as ^Sym;
+		if !sm_has(seen, (^s).cname) {
+			sm_put(seen, (^s).cname, 1 as u64);
+			emit_ctype((^s).ty);
+			oemit(" ");
+			oemit((^s).cname);
+			oemit("(");
+			emit_params_types(s);
+			oemit(");\n");
+		}
+		i += (1 as u64);
+	}
+}
+
+emit_types :: fun (c: ^Ctx) {
+	types := ctx_types(c);
+	n := pv_len(types);
+	// Enum typedefs.
+	i : u64 = 0;
+	while i < n {
+		ti := pv_get(types, i) as ^TypeInfo;
+		if (^ti).kind == TK_ENUM {
+			oemit("typedef i32 ");
+			oemit((^ti).cname);
+			oemit(";\n");
+		}
+		i += (1 as u64);
+	}
+	// Struct forward declarations.
+	i = 0;
+	while i < n {
+		ti := pv_get(types, i) as ^TypeInfo;
+		if (^ti).kind == TK_STRUCT {
+			oemit("typedef struct ");
+			oemit((^ti).cname);
+			oemit(" ");
+			oemit((^ti).cname);
+			oemit(";\n");
+		}
+		i += (1 as u64);
+	}
+	// Struct definitions in dependency order.
+	order := (^c).struct_order;
+	no := uv_len(order);
+	i = 0;
+	while i < no {
+		base := uv_get(order, i) as i32;
+		ti := typeinfo_at(c, base);
+		oemit("struct ");
+		oemit((^ti).cname);
+		oemit(" {\n");
+		fields := (^(^ti).def).list;
+		nf := pv_len(fields);
+		j : u64 = 0;
+		while j < nf {
+			fld := pv_get(fields, j) as ^Node;
+			oemit("\t");
+			emit_ctype((^fld).ty);
+			oemit(" ");
+			oemit((^fld).name);
+			oemit(";\n");
+			j += (1 as u64);
+		}
+		oemit("};\n\n");
+		i += (1 as u64);
+	}
+}
+
+emit_globals_decls :: fun (c: ^Ctx) {
+	globs := ctx_globals(c);
+	n := pv_len(globs);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(globs, i) as ^Sym;
+		oemit("static ");
+		emit_ctype((^s).ty);
+		oemit(" ");
+		oemit((^s).cname);
+		oemit(";\n");
+		i += (1 as u64);
+	}
+	if n > 0 {
+		oemit_nl();
+	}
+}
+
+emit_chi_init :: fun (c: ^Ctx) {
+	oemit("static void chi_init(void)\n{\n");
+	globs := ctx_globals(c);
+	n := pv_len(globs);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(globs, i) as ^Sym;
+		node := (^s).node;
+		oemit("\t");
+		oemit((^s).cname);
+		oemit(" = ");
+		emit_expr((^node).a);
+		oemit(";\n");
+		i += (1 as u64);
+	}
+	oemit("}\n\n");
+}
+
+emit_functions :: fun (c: ^Ctx) {
+	funcs := ctx_funcs(c);
+	n := pv_len(funcs);
+	i : u64 = 0;
+	while i < n {
+		s := pv_get(funcs, i) as ^Sym;
+		node := (^s).node;
+		body := (^node).a;
+		if body != 0 as ^Node {
+			oemit("static ");
+			emit_ctype((^s).ty);
+			oemit("\n");
+			oemit((^s).cname);
+			oemit("(");
+			emit_params_defs(s);
+			oemit(")\n{\n");
+			g_indent += 1;
+			emit_stmt(body);
+			g_indent -= 1;
+			oemit("}\n\n");
+		}
+		i += (1 as u64);
+	}
+}
+
+emit_main_wrapper :: fun (c: ^Ctx) {
+	ms := (^c).main_sym;
+	if ms == 0 as ^Sym {
+		return;
+	}
+	params := (^ms).params;
+	np := pv_len(params);
+	oemit("int main(int argc, char** argv)\n{\n");
+	oemit("\tchi_init();\n");
+	if np == 0 {
+		if ty_base((^ms).ty) == BT_VOID && ty_ptr((^ms).ty) == 0 {
+			oemit("\t");
+			oemit((^ms).cname);
+			oemit("();\n\treturn 0;\n");
+		} else {
+			oemit("\treturn (int)");
+			oemit((^ms).cname);
+			oemit("();\n");
+		}
+	} else {
+		if ty_base((^ms).ty) == BT_VOID && ty_ptr((^ms).ty) == 0 {
+			oemit("\t");
+			oemit((^ms).cname);
+			oemit("(argc, (u8**)argv);\n\treturn 0;\n");
+		} else {
+			oemit("\treturn (int)");
+			oemit((^ms).cname);
+			oemit("(argc, (u8**)argv);\n");
+		}
+	}
+	oemit("}\n");
+}
+
+// Emit C for the whole compilation unit and return the output buffer.
+pub cg_run :: fun (c: ^Ctx) ^ByteBuf {
+	out := xmalloc(sizeof(ByteBuf)) as ^ByteBuf;
+	(^out) = buf_new(65536);
+	g_out = out;
+	g_indent = 0;
+	dbg(c, "phase: code generation");
+	rf := fs_read_file((^c).runtime_path);
+	if rf.data == 0 as ^u8 {
+		die2("cannot read runtime header: ", (^c).runtime_path);
+	}
+	buf_append_bytes(g_out, rf.data, rf.len);
+	oemit_nl();
+	oemit_nl();
+	oemit("// Generated by the Chi self-hosted compiler.\n\n");
+	oemit("// --- Types\n");
+	emit_types(c);
+	oemit("// --- C prototypes\n");
+	emit_c_prototypes(c);
+	oemit_nl();
+	oemit("// --- Function declarations\n");
+	emit_forward_decls(c);
+	oemit_nl();
+	oemit("// --- Globals\n");
+	emit_globals_decls(c);
+	oemit("// --- Functions\n");
+	emit_functions(c);
+	oemit("// --- Runtime global initialization\n");
+	emit_chi_init(c);
+	emit_main_wrapper(c);
+	{
+		b := buf_new(128);
+		buf_append(@b, "codegen: emitted ");
+		buf_append_u64(@b, buf_len(g_out));
+		buf_append(@b, " bytes of C");
+		dbg(c, buf_str(@b));
+	}
+	return out;
+}

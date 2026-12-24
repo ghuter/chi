@@ -1,0 +1,40 @@
+// Non-generic standard library modules used by the compiler itself.
+import "std/io.chi";
+import "std/str.chi";
+import "std/buf.chi";
+import "std/map.chi";
+import "std/rawvec.chi";
+
+main :: fun () i32 {
+	b := buf_new(8 as u64);
+	buf_append(@b, "hello");
+	buf_push(@b, 33 as u8);
+	if str_len(buf_str(@b)) != 6 {
+		io_println("std: fail buf");
+		buf_free(@b);
+		return 1;
+	}
+	io_println(buf_str(@b));
+	buf_free(@b);
+
+	m := strmap_new();
+	strmap_put(@m, "k", 42 as u64);
+	if strmap_get(@m, "k") != (42 as i64) || !strmap_has(@m, "k") {
+		io_println("std: fail map");
+		strmap_free(@m);
+		return 1;
+	}
+	strmap_free(@m);
+
+	v := u64vec_new();
+	u64vec_push(@v, 7 as u64);
+	if u64vec_get(@v, 0 as u64) != (7 as u64) || u64vec_len(@v) != (1 as u64) {
+		io_println("std: fail rawvec");
+		u64vec_free(@v);
+		return 1;
+	}
+	u64vec_free(@v);
+
+	io_println("std: ok");
+	return 0;
+}

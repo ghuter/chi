@@ -1,0 +1,58 @@
+// Edge cases: omitted struct fields, compound bit/shift assignments,
+// sizeof(expr), address-of subscript and pointer arithmetic, void functions.
+puts :: fun (text: ^u8) i32;
+
+Point :: struct {
+	x: i32;
+	y: i32;
+}
+
+make :: fun (x: i32) Point {
+	return Point { x: x };
+}
+
+say_void :: fun () {
+	puts("void function ok");
+}
+
+main :: fun () i32 {
+	p := make(5);
+	if p.x != 5 || p.y != 0 {
+		puts("edge: fail omitted field");
+		return 1;
+	}
+	q := Point { x: 1, y: 2 };
+	p = q;
+	if p.x != 1 || p.y != 2 {
+		puts("edge: fail struct assignment");
+		return 1;
+	}
+	if (sizeof(p.x)) as i32 != 4 || (sizeof(Point { x: 1, y: 2 })) as i32 != 8 {
+		puts("edge: fail sizeof");
+		return 1;
+	}
+	x := 1;
+	x <<= 4;
+	x |= 3;
+	x ^= 1;
+	x &= 31;
+	x >>= 1;
+	if x != 9 {
+		puts("edge: fail compound assignment");
+		return 1;
+	}
+	arr := Point { x: 10, y: 20 };
+	px := @arr.x;
+	if ^px != 10 {
+		puts("edge: fail address of subscript");
+		return 1;
+	}
+	ip := @arr.x;
+	if (ip + 1) != @arr.y || ^(ip + 1) != 20 {
+		puts("edge: fail pointer arithmetic");
+		return 1;
+	}
+	say_void();
+	puts("edge: ok");
+	return 0;
+}

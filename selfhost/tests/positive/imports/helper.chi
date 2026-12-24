@@ -1,0 +1,14 @@
+import "lib/util.chi";
+
+Point :: struct {
+	x: i32;
+}
+
+secret :: fun (x: i32) i32 {
+	return x + 1;
+}
+
+pub make :: fun (x: i32) i32 {
+	p := Point { x: x };
+	return secret(double(p.x));
+}

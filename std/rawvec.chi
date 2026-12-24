@@ -1,0 +1,112 @@
+// std.rawvec: non-generic vectors of byte pointers and u64 values.
+//
+// These are concrete counterparts of the generic `Vec[T]` for the element
+// types used by code that cannot depend on generic pointer types. Storage is
+// grown with `mem_realloc`; pushes report allocation failure with `false`.
+
+import "mem.chi";
+
+pub PtrVec :: struct {
+	data: ^^u8;
+	len: u64;
+	cap: u64;
+}
+
+pub U64Vec :: struct {
+	data: ^u64;
+	len: u64;
+	cap: u64;
+}
+
+pub ptrvec_new :: fun () PtrVec {
+	return PtrVec { data: 0 as ^^u8, len: 0 as u64, cap: 0 as u64 };
+}
+
+pub ptrvec_free :: fun (v: ^PtrVec) {
+	if (^v).data != (0 as ^^u8) {
+		mem_free((^v).data as ^u8);
+	}
+	(^v).data = 0 as ^^u8;
+	(^v).len = 0 as u64;
+	(^v).cap = 0 as u64;
+}
+
+// Append a pointer; grows by doubling (starting at 8 elements).
+pub ptrvec_push :: fun (v: ^PtrVec, item: ^u8) bool {
+	if (^v).len == (^v).cap {
+		newcap := (^v).cap * (2 as u64);
+		if newcap < (8 as u64) {
+			newcap = 8 as u64;
+		}
+		ptr := (mem_realloc((^v).data as ^u8, newcap * sizeof(item))) as ^^u8;
+		if ptr == (0 as ^^u8) {
+			return false;
+		}
+		(^v).data = ptr;
+		(^v).cap = newcap;
+	}
+	data := (^v).data;
+	data[(^v).len] = item;
+	(^v).len += (1 as u64);
+	return true;
+}
+
+// Pointer at `index`, or null when out of bounds.
+pub ptrvec_get :: fun (v: ^PtrVec, index: u64) ^u8 {
+	if index >= (^v).len {
+		return 0 as ^u8;
+	}
+	data := (^v).data;
+	return data[index];
+}
+
+pub ptrvec_len :: fun (v: ^PtrVec) u64 {
+	return (^v).len;
+}
+
+pub u64vec_new :: fun () U64Vec {
+	return U64Vec { data: 0 as ^u64, len: 0 as u64, cap: 0 as u64 };
+}
+
+pub u64vec_free :: fun (v: ^U64Vec) {
+	if (^v).data != (0 as ^u64) {
+		mem_free((^v).data as ^u8);
+	}
+	(^v).data = 0 as ^u64;
+	(^v).len = 0 as u64;
+	(^v).cap = 0 as u64;
+}
+
+// Append a value; grows by doubling (starting at 8 elements).
+pub u64vec_push :: fun (v: ^U64Vec, item: u64) bool {
+	if (^v).len == (^v).cap {
+		newcap := (^v).cap * (2 as u64);
+		if newcap < (8 as u64) {
+			newcap = 8 as u64;
+		}
+		ptr := (mem_realloc((^v).data as ^u8, newcap * sizeof(item))) as ^u64;
+		if ptr == (0 as ^u64) {
+			return false;
+		}
+		(^v).data = ptr;
+		(^v).cap = newcap;
+	}
+	data := (^v).data;
+	data[(^v).len] = item;
+	(^v).len += (1 as u64);
+	return true;
+}
+
+// Value at `index`; returns 0 when out of bounds (indistinguishable from a
+// stored zero, so bounds must be checked with `u64vec_len` when 0 is valid).
+pub u64vec_get :: fun (v: ^U64Vec, index: u64) u64 {
+	if index >= (^v).len {
+		return 0 as u64;
+	}
+	data := (^v).data;
+	return data[index];
+}
+
+pub u64vec_len :: fun (v: ^U64Vec) u64 {
+	return (^v).len;
+}

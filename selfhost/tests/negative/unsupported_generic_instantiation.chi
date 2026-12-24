@@ -1,0 +1,7 @@
+Box :: signature {
+	get :: fun () i32;
+}
+BoxI32 :: impl Box [i32] {
+	get :: fun () i32 { return 1; }
+}
+main :: fun () i32 { return BoxI32.get(); }

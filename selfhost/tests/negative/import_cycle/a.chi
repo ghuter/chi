@@ -1,0 +1,2 @@
+import "b.chi";
+pub a :: fun () i32 { return 1; }
