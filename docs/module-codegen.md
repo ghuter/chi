@@ -2,7 +2,7 @@
 
 Chi compiles modules to plain C types and function tables, and monomorphizes
 generic signature instantiations. This document describes the lowering
-implemented by `gen.c`, so generated code stays predictable and easy to debug.
+implemented by `src/gen.c`, so generated code stays predictable and easy to debug.
 
 ## Generic and non-generic signatures
 

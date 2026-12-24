@@ -1,10 +1,4 @@
-lexer
-parser
-analyzer
-mapper
-c0
-gen
-main
+/build/
 *.o
 *.c0
 examples/*.c

@@ -1,4 +1,4 @@
-#include "lib/c0.h"
+#include "runtime/c0.h"
 
 int
 main(int argc, char **argv)

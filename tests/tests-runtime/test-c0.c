@@ -1,9 +1,9 @@
 /*
- * Runtime tests for the helpers defined in lib/c0.h.
+ * Runtime tests for the helpers defined in runtime/c0.h.
  *
- * The compiler embeds lib/c0.h at the top of the generated C file and emits
- * calls to these helpers from gen.c's optype2inst table.  This test compiles
- * lib/c0.h directly with a normal C compiler and checks the arithmetic,
+ * The compiler embeds runtime/c0.h at the top of the generated C file and
+ * emits calls to these helpers from gen.c's optype2inst table.  This test
+ * compiles runtime/c0.h directly with a normal C compiler and checks the arithmetic,
  * bitwise, shift, comparison, float and i128 helpers against C semantics.
  *
  * Build and run from the repository root:
@@ -17,7 +17,7 @@
 #include <math.h>
 #include <stdio.h>
 
-#include "../../lib/c0.h"
+#include "../../runtime/c0.h"
 
 #define I128_MIN ((i128)((u128)1 << 127))
 #define I128_MAX ((i128)(((u128)1 << 127) - 1))
@@ -36,7 +36,7 @@ static int failures;
 
 /*
  * Check that every helper has the exact signature gen.c expects and that
- * lib/c0.h defines all of them.  This also catches incomplete i128 support.
+ * runtime/c0.h defines all of them.  This also catches incomplete i128 support.
  */
 #define CHECK_BINOP(name, T) \
 	_Static_assert(__builtin_types_compatible_p(__typeof__(name), T (T, T)), \

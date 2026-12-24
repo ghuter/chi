@@ -5,6 +5,9 @@ base=$(dirname "$(realpath "$0")")
 
 err() { printf '%s: error: %s\n' "$me" "$*" >&2; exit 1; }
 
+gen_bin="$base/build/gen"
+[ -x "$gen_bin" ] || gen_bin="$base/gen"
+
 usage() {
 	printf 'usage: %s [-b] [-I dir]... [-o file.c0] [file.chi]\n' "$me"
 	printf '  -b        build the generated C into an executable\n'
@@ -64,10 +67,11 @@ if [ -z "$out" ]; then
 fi
 
 run_gen() {
+	[ -x "$gen_bin" ] || err "compiler not built; run 'make' first"
 	if [ -z "$in" ]; then
-		CHI_INCLUDES="$includes" "$base"/gen < /dev/stdin
+		CHI_INCLUDES="$includes" "$gen_bin" < /dev/stdin
 	else
-		CHI_INCLUDES="$includes" "$base"/gen "$in"
+		CHI_INCLUDES="$includes" "$gen_bin" "$in"
 	fi
 }
 

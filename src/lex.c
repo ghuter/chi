@@ -8,8 +8,8 @@
 #include <inttypes.h>
 #include <stddef.h>
 
-#include "fatarena.h"
-#include "token.h"
+#include "lib/fatarena.h"
+#include "lib/token.h"
 #include "lib/map.h"
 #include "lex.h"
 

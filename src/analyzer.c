@@ -7,7 +7,7 @@
 #include <unistd.h>
 #include <string.h>
 
-#include "token.h"
+#include "lib/token.h"
 #include "lib/fatarena.h"
 #include "lib/map.h"
 #include "lex.h"

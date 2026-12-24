@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #ifndef PATH_MAX
@@ -358,7 +359,7 @@ typedef struct {
 
 static Symbols *g_mods = NULL;
 static Symbols *g_typesym = NULL;
-static char g_c0h_path[PATH_MAX] = "lib/c0.h";
+static char g_c0h_path[PATH_MAX] = "runtime/c0.h";
 static char g_repo_root[PATH_MAX] = "";
 
 void
@@ -369,7 +370,7 @@ gen_set_exe_path(const char *argv0)
 	if (n > 0) {
 		buf[n] = '\0';
 	} else if (argv0 != NULL) {
-		snprintf(buf, sizeof(buf), "%s", argv0);
+		snprintf(buf, sizeof(buf), "%.4000s", argv0);
 	} else {
 		return;
 	}
@@ -378,8 +379,41 @@ gen_set_exe_path(const char *argv0)
 		return;
 	}
 	*slash = '\0';
+
+	// The compiler may live at the repository root (an in-tree legacy
+	// build) or in build/ (the normal layout). The repository root is the
+	// first directory containing runtime/c0.h or the legacy lib/c0.h.
+	char parent[PATH_MAX];
+	snprintf(parent, sizeof(parent), "%.4000s/..", buf);
+	char *roots[2] = { buf, parent };
+	static const char *suffixes[2] = { "runtime/c0.h", "lib/c0.h" };
+	char candidate[PATH_MAX];
+	char resolved[PATH_MAX];
+
+	for (int i = 0; i < 2; i++) {
+		for (int s = 0; s < 2; s++) {
+			int len = snprintf(candidate, sizeof(candidate), "%.4000s/%s",
+			                   roots[i], suffixes[s]);
+			if (len < 0 || (size_t)len >= sizeof(candidate)) {
+				continue;
+			}
+			if (access(candidate, R_OK) != 0) {
+				continue;
+			}
+			const char *root = roots[i];
+			if (realpath(roots[i], resolved) != NULL) {
+				root = resolved;
+			}
+			snprintf(g_repo_root, sizeof(g_repo_root), "%.4000s", root);
+			snprintf(g_c0h_path, sizeof(g_c0h_path), "%.4000s", candidate);
+			return;
+		}
+	}
+
+	// Leave a useful default for the error message if neither layout is
+	// present.
 	snprintf(g_repo_root, sizeof(g_repo_root), "%.4000s", buf);
-	snprintf(g_c0h_path, sizeof(g_c0h_path), "%.4080s/lib/c0.h", buf);
+	snprintf(g_c0h_path, sizeof(g_c0h_path), "%.4000s/../runtime/c0.h", buf);
 }
 
 const char *

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and run the lib/c0.h runtime helper tests.
+# Build and run the runtime/c0.h helper tests.
 
 set -eu
 

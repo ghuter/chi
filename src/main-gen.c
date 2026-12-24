@@ -12,9 +12,9 @@
 #define PATH_MAX 4096
 #endif
 
-#include "fatarena.h"
+#include "lib/fatarena.h"
 #include "lib/map.h"
-#include "token.h"
+#include "lib/token.h"
 #include "lex.h"
 #include "parser.h"
 #include "analyzer.h"

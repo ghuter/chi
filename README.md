@@ -18,7 +18,7 @@ implementations, skeletons and definitions.
 - **Interoperability** - Seamless integration with existing C code and
   libraries through function prototypes.
 - **Predictable code generation** - The generated C is plain, readable and
-  only relies on the small runtime header embedded from `lib/c0.h`.
+  only relies on the small runtime header embedded from `runtime/c0.h`.
 
 ## Getting Started
 
@@ -36,8 +36,10 @@ cd chi
 make
 ```
 
-This builds the compiler stages (`lexer`, `parser`, `analyzer`, `gen`) and the
-`chic` driver.
+This builds the compiler stage binaries (`lexer`, `parser`, `analyzer`, `gen`)
+plus the small `mapper` and `c0` tools in `build/`. The `chic` driver at the
+repository root invokes `build/gen`; run `make` after cloning before using
+`chic`.
 
 ### Usage
 
@@ -59,7 +61,7 @@ Compile to C and build an executable:
 to the importing file and any `-I DIR` directories passed to `chic`:
 
 ```sh
-./chic -b -I lib -o prog.c0 main.chi
+./chic -b -I include -o prog.c0 main.chi
 ```
 
 The repository root is also searched automatically, so programs anywhere can
@@ -70,8 +72,8 @@ modules such as `std/io.chi`, `std/vec.chi`). See
 The compiler itself reads from stdin and writes C to stdout:
 
 ```sh
-./gen < source.chi > source.c0
-./gen < source.chi | cc -std=gnu11 -x c - -o prog
+./build/gen < source.chi > source.c0
+./build/gen < source.chi | cc -std=gnu11 -x c - -o prog
 ```
 
 Run `./chic -h` for the full usage.
@@ -254,7 +256,7 @@ The test pipeline has five layers:
 
 ```sh
 make tests        # lexer/parser/analyzer/gen snapshots + compile every generated C snapshot
-make runtime-test # 600 runtime checks on the helpers in lib/c0.h
+make runtime-test # 600 runtime checks on the helpers in runtime/c0.h
 make e2e          # compile and run tests/e2e/*.chi and all examples/*.chi
 make feature-test # imports, enums, globals, control-flow and monomorphization fixtures
 make stdlib-test  # basic standard library end-to-end tests
@@ -265,7 +267,7 @@ make check        # all of the above
   driven by `tests/test.sh`; `tests/test-c0gen-compile.sh` compiles each
   generated C snapshot with `cc` to catch invalid C output.
 - `tests/tests-runtime` verifies the arithmetic, bitwise, shift, comparison
-  and float helpers embedded from `lib/c0.h`.
+  and float helpers embedded from `runtime/c0.h`.
 - End-to-end tests in `tests/e2e` are compiled with `./chic -b`, executed and
   compared against `.out` files (optional `.args`, `.in`, `.status` and `.err`
   sidecars are supported). The same runner also builds and runs every example.
@@ -281,18 +283,20 @@ make check        # all of the above
 
 | Path | Purpose |
 | --- | --- |
-| `lex.c`, `lex.h` | Lexer |
-| `lexer.c` | Lexer driver |
-| `parser.c`, `parser.h`, `main-parser.c` | Parser and AST |
-| `analyzer.c`, `analyzer.h`, `main-analyzer.c` | Type analyzer and module checker |
-| `gen.c`, `gen.h`, `main-c0gen.c` | C code generator |
-| `lib/c0.h` | Runtime helpers embedded in generated C |
-| `lib/fatarena.*`, `lib/map.*`, `lib/token.*` | Arenas, hash map and token utilities |
-| `chic` | User-facing compile/build driver |
-| `examples/` | Documented example programs |
+| `src/lex.c`, `src/lex.h`, `src/main-lexer.c` | Lexer and its driver |
+| `src/parser.c`, `src/parser.h`, `src/main-parser.c` | Parser and AST |
+| `src/analyzer.c`, `src/analyzer.h`, `src/main-analyzer.c` | Type analyzer and module checker |
+| `src/gen.c`, `src/gen.h`, `src/main-gen.c` | C code generator and its driver |
+| `src/lib/fatarena.*`, `src/lib/map.*`, `src/lib/token.*` | Compiler support: arenas, hash map, tokens |
+| `src/tools/` | Small developer tools (`mapper`, `c0` runtime include check) |
+| `runtime/c0.h` | Runtime helpers embedded in generated C |
 | `std/` | Basic standard library written in Chi |
-| `tests/` | Unit, runtime and end-to-end test pipelines |
-| `docs/` | Module lowering notes, monomorphization design and early sketches |
+| `examples/` | Documented example programs |
+| `tests/` | Snapshot, runtime, feature, stdlib and end-to-end tests |
+| `docs/` | Module lowering, standard library and monomorphization notes |
+| `site/` | Website prototype (HTML/CSS/JS) |
+| `build/` | Build outputs created by `make` (ignored by Git) |
+| `chic` | User-facing compile/build driver |
 
 ## Known limitations
 

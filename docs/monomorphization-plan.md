@@ -17,7 +17,7 @@ first; the hooks required from those features are described in
 [Interaction with imports and enums](#interaction-with-imports-and-enums).
 
 The plan is written against the current implementation in `parser.h`,
-`parser.c`, `analyzer.c`, `gen.c`, `main-c0gen.c` and the existing tests. All
+`src/parser.c`, `src/analyzer.c`, `src/gen.c`, `src/main-gen.c` and the existing tests. All
 code fragments below are illustrative C for the compiler or its generated
 output, not patches.
 
@@ -1366,7 +1366,7 @@ the existing suite plus any new import/enum tests as they are integrated.
   - `tests/test-c0gen-compile.sh` must compile every generated C snapshot,
     including the regenerated generic one.
 - **Runtime tests:** `make runtime-test` unchanged (this plan does not touch
-  `lib/c0.h`).
+  `runtime/c0.h`).
 - **End-to-end tests (`tests/e2e`):** all existing `.out` results unchanged:
   `test-args`, `test-control`, `test-fib`, `test-generics`,
   `test-hello`, `test-language`, `test-module-params`, `test-modules`,
@@ -1496,7 +1496,7 @@ make check
 ```
 
 For intentional generic c0gen snapshot changes, run the targeted rebuild
-(`sh tests/build-test.sh ./gen tests/tests-c0gen`) and review the diff; avoid
+(`sh tests/build-test.sh build/gen tests/tests-c0gen`) and review the diff; avoid
 regenerating unrelated snapshots. For a focused probe:
 
 ```sh
